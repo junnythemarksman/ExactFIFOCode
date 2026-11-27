@@ -1,0 +1,91 @@
+"""Tests for the link score."""
+import pytest
+
+from exactfifo.curves import CommodityCurves
+from exactfifo.metrics.link_score import fifo_deviation
+from metric_fixtures import from_vehicles, single_link
+
+
+def synth(up, down):
+    """One link (id 7), two routes, four steps."""
+    u, d = {}, {}
+    tu, td = [0.0] * 4, [0.0] * 4
+    for i, v in up:
+        for t in range(4):
+            tu[t] += v[t]
+        u[(7, i)] = list(v)
+    for i, v in down:
+        for t in range(4):
+            td[t] += v[t]
+        d[(7, i)] = list(v)
+    return CommodityCurves(links=[7], n_routes=2, up=u, down=d, total_up={7: tu}, total_down={7: td})
+
+
+def synth_link(routes, n_routes):
+    cc, _ = single_link([(a, b) for _, a, b in routes], link=7, n_routes=n_routes)
+    return cc
+
+
+def test_perfect_fifo_reads_zero():
+    up = [(0, [1.0, 2.0, 2.0, 2.0]), (1, [1.0, 2.0, 2.0, 2.0])]
+    down = [(0, [0.0, 1.0, 2.0, 2.0]), (1, [0.0, 1.0, 2.0, 2.0])]
+    dev = fifo_deviation(synth(up, down), 0.5, 30.0)
+    assert dev.network_max < 1e-9
+    assert dev.network_max <= 1.0 + 1e-9
+
+
+def test_reordered_exit_reads_positive():
+    up = [(0, [2.0, 2.0, 2.0, 2.0]), (1, [0.0, 0.0, 2.0, 2.0])]
+    down = [(0, [0.0, 0.0, 2.0, 2.0]), (1, [0.0, 2.0, 2.0, 2.0])]
+    dev = fifo_deviation(synth(up, down), 0.5, 30.0)
+    assert dev.network_max > 0.2
+    assert dev.network_max <= 1.0 + 1e-9
+
+
+def test_tt_spread_reflects_route_travel_time_difference():
+    cc = synth_link(
+        [
+            (0, [1.0] * 6, [0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (1, [0.0, 1.0, 1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+        ],
+        2,
+    )
+    link = fifo_deviation(cc, 0.5, 30.0).per_link[7]
+    assert abs(link.max_tt_spread_s - 60.0) < 1e-9
+
+
+def test_single_route_link_has_zero_tt_spread():
+    cc = synth_link([(0, [1.0] * 4, [0.0, 0.0, 1.0, 1.0])], 1)
+    assert abs(fifo_deviation(cc, 0.5, 30.0).per_link[7].max_tt_spread_s) < 1e-9
+
+
+def test_totals_only_curves_are_refused():
+    cc = synth([(0, [1.0] * 4)], [(0, [0.0, 1.0, 1.0, 1.0])])
+    cc.up.clear()
+    cc.down.clear()
+    with pytest.raises(ValueError, match="no route order can be read"):
+        fifo_deviation(cc, 0.5, 30.0)
+
+
+# Worked example with six vehicles and one crossing under two route mixes.
+HORIZON = 10
+
+
+def _score(rs):
+    cc, _ = single_link([from_vehicles(a, HORIZON) for a in rs])
+    return fifo_deviation(cc, 0.5, 30.0).network_max
+
+
+def test_the_same_crossing_under_two_mixtures():
+    a = _score([[(1, 3), (1, 3), (1, 4), (1, 4), (1, 6)], [(2, 5)]])
+    b = _score([[(1, 4)], [(2, 3), (2, 5), (2, 6), (2, 7), (2, 8)]])
+    assert abs(a - 0.033_333_333_333) < 1e-9
+    assert abs(b - 0.269_444_444_444) < 1e-9
+    assert b / a > 8.0
+
+
+def test_traffic_that_meets_nobody_lowers_the_link_score():
+    want = {0: 0.033_333_333_333, 5: 0.009_090_909_091, 15: 0.002_380_952_381}
+    for k, w in want.items():
+        a = [(1, 1)] * k + [(1, 3), (1, 3), (1, 4), (1, 4), (1, 6)]
+        assert abs(_score([a, [(2, 5)]]) - w) < 1e-9
