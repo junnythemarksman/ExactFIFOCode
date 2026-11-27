@@ -244,7 +244,7 @@ Node and link ids are `int` values read from the network files. Cell ids are 0-b
 
 $$
 \ell = v \cdot \frac{\Delta t}{3600} \cdot 1000, \qquad
-n_{\text{cells}} = \max\left(\operatorname{round}\left(\frac{L}{\ell}\right),\, 1\right), \qquad
+n_{\text{cells}} = \max\left(\mathrm{round}\left(\frac{L}{\ell}\right),\, 1\right), \qquad
 N = k_j \cdot \frac{\ell}{1000}, \qquad
 Q = C \cdot \frac{\Delta t}{3600}
 $$
