@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.demand import DemandProfile, OdDemand
 from exactfifo.discretize import build_cell_graph
 from exactfifo.flow import flow_1to1, receiving, sending
@@ -122,7 +122,7 @@ def test_flow_maximal_on_multi_conflict_junction():
     into0 = q[0][0] + q[1][0] + q[2][0]
     into1 = q[0][1] + q[1][1] + q[2][1]
     assert approx(into0, 5.0) and approx(into1, 5.0)
-    assert approx(rust_sum(v for row in q for v in row), 10.0)
+    assert approx(left_fold_sum(v for row in q for v in row), 10.0)
 
 
 def test_effective_priorities_finitizes_infinite_conduit():

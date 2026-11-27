@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_round
+from exactfifo._numerics import nan_ignoring_max, round_half_away
 from exactfifo.network import Link, Network, NodeKind
 
 
@@ -80,7 +80,7 @@ def num_cells(link: Link, params: DiscretizeParams) -> int:
     """
     if link.is_dummy:
         return 1
-    ratio = rust_round(link.length_m / _cell_len_m(link, params))
+    ratio = round_half_away(link.length_m / _cell_len_m(link, params))
     n = 0 if math.isnan(ratio) else int(ratio)
     return max(n, 1)
 
@@ -258,5 +258,5 @@ def max_courant(net: Network, params: DiscretizeParams) -> float:
     """
     acc = 0.0
     for l in net.links():
-        acc = rust_max(acc, courant_number(l, params))
+        acc = nan_ignoring_max(acc, courant_number(l, params))
     return acc

@@ -1,9 +1,11 @@
-"""Float helpers that reproduce the reference implementation's IEEE 754 semantics exactly.
+"""Float helpers with fixed IEEE 754 behavior.
 
-Python's built-in ``sum`` uses compensated summation since 3.12 and ``round``
-rounds halves to even, so neither gives the same bits as a plain left fold or as
-round-half-away-from-zero. Every numeric module in this package uses these
-helpers instead.
+The helpers sum by a plain left-to-right fold that starts from ``-0.0``, round
+halves away from zero, and take a minimum or maximum that ignores NaN. These
+match the conventions of the reference implementation, so results agree with
+its stored traces bit for bit. Python's built-in ``sum`` uses compensated
+summation since 3.12 and ``round`` rounds halves to even, so neither gives the
+same bits. Every numeric module in this package uses these helpers instead.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from typing import TypeVar
 T = TypeVar("T")
 
 
-def rust_sum(xs: Iterable[float]) -> float:
+def left_fold_sum(xs: Iterable[float]) -> float:
     """Sum floats by a plain left fold that starts from negative zero.
 
     Domain: any iterable of floats. Codomain: a float, with ``-0.0`` for an
@@ -27,7 +29,7 @@ def rust_sum(xs: Iterable[float]) -> float:
     return acc
 
 
-def rust_round(x: float) -> float:
+def round_half_away(x: float) -> float:
     """Round to the nearest integer with halves rounded away from zero.
 
     Domain: any float. Codomain: an integral float with the sign of ``x``
@@ -43,7 +45,7 @@ def rust_round(x: float) -> float:
     return math.copysign(t, x)
 
 
-def rust_min(a: float, b: float) -> float:
+def nan_ignoring_min(a: float, b: float) -> float:
     """Return the smaller of two floats, ignoring a NaN operand.
 
     Domain: any two floats. Codomain: ``b`` when ``a`` is NaN, ``a`` when ``b``
@@ -56,7 +58,7 @@ def rust_min(a: float, b: float) -> float:
     return a if a <= b else b
 
 
-def rust_max(a: float, b: float) -> float:
+def nan_ignoring_max(a: float, b: float) -> float:
     """Return the larger of two floats, ignoring a NaN operand.
 
     Domain: any two floats. Codomain: ``b`` when ``a`` is NaN, ``a`` when ``b``

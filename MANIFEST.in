@@ -1,0 +1,5 @@
+graft tests
+graft docs
+include CITATION.cff README.md LICENSE
+prune src/exactfifo/scenarios/data
+global-exclude __pycache__ *.pyc

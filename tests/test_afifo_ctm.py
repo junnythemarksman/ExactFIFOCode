@@ -13,15 +13,15 @@ from collections import deque
 
 import pytest
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.afifo_ctm import AFifoCtm, Level, coalesce_cell
 from exactfifo.discretize import build_cell_graph
 from exactfifo.exact.components import Cohort, TrafficComponent
 from exactfifo.exact.engine import ExactFifoCtm
 from exactfifo.loader import CollectingSink, LoadParams
 from exactfifo.routing import routes_for_demand
-from exactfifo.scenarios import test_network_1
-from exactfifo.scenarios.test_network_2 import Cfg, build
+from exactfifo.scenarios import network_1
+from exactfifo.scenarios.network_2 import Cfg, build
 
 
 def grp(id: int, parts: list[tuple[int, float]]) -> TrafficComponent:
@@ -60,25 +60,25 @@ def test_coalesce_merges_several_arrivals_including_same_route():
 
 
 def test_level2_moves_the_same_totals_as_the_exact_engine_on_network_1():
-    net, demand = test_network_1.build()
+    net, demand = network_1.build()
     g = build_cell_graph(net)
     routes = routes_for_demand(net, demand)
     params = LoadParams(40)
-    ex, _ = ExactFifoCtm().load_commodity(g, demand, routes, params, test_network_1.LINKS, CollectingSink())
-    l2, _ = AFifoCtm(Level.L2).load_commodity(g, demand, routes, params, test_network_1.LINKS, CollectingSink())
+    ex, _ = ExactFifoCtm().load_commodity(g, demand, routes, params, network_1.LINKS, CollectingSink())
+    l2, _ = AFifoCtm(Level.L2).load_commodity(g, demand, routes, params, network_1.LINKS, CollectingSink())
     assert abs(ex.cumulative_exited - l2.cumulative_exited) < 1e-9
     assert abs(ex.cumulative_injected - l2.cumulative_injected) < 1e-9
 
 
 def test_level3_runs_and_conserves_mass():
-    net, demand = test_network_1.build()
+    net, demand = network_1.build()
     g = build_cell_graph(net)
     routes = routes_for_demand(net, demand)
     sink = CollectingSink()
     summ, _, rep = AFifoCtm(Level.L3).load_commodity_growth(
-        g, demand, routes, LoadParams(test_network_1.NUM_STEPS), test_network_1.LINKS, sink
+        g, demand, routes, LoadParams(network_1.NUM_STEPS), network_1.LINKS, sink
     )
-    inn = rust_sum(c.occupancy for c in sink.steps[-1].cells)
+    inn = left_fold_sum(c.occupancy for c in sink.steps[-1].cells)
     assert abs(inn + summ.cumulative_exited - summ.cumulative_injected) < 1e-9
     assert rep.max_layers_per_cell >= 1 and rep.mean_layers_per_cell <= rep.mean_layers_per_occupied_cell
 
@@ -126,8 +126,8 @@ def compare(cfg: Cfg, waypoints):
                 r["max"], r["tick"], r["cell"] = diff, t, g.cells[c].link
             if g.cells[c].link == CELL_300 and diff > r["max300"]:
                 r["max300"], r["tick300"] = diff, t
-    r["occ_e"] = rust_sum(c.occupancy for c in se.steps[-1].cells)
-    r["occ_a"] = rust_sum(c.occupancy for c in sa.steps[-1].cells)
+    r["occ_e"] = left_fold_sum(c.occupancy for c in se.steps[-1].cells)
+    r["occ_a"] = left_fold_sum(c.occupancy for c in sa.steps[-1].cells)
     r["sum_e"] = (sum_e.cumulative_injected, sum_e.cumulative_exited)
     r["sum_a"] = (sum_a.cumulative_injected, sum_a.cumulative_exited)
     r["wave"] = [
@@ -180,7 +180,7 @@ def test_totals_differ_because_diverge_blocking_is_per_group(variant_a):
 
 def test_cell_300_exit_flows(variant_a):
     e, a = variant_a["series"]
-    tv = lambda v: rust_sum(abs(y - x) for x, y in zip(v, v[1:]))  # noqa: E731
+    tv = lambda v: left_fold_sum(abs(y - x) for x, y in zip(v, v[1:]))  # noqa: E731
     assert abs(max(e) - E_PEAK_AT_300) < PIN_EPS
     assert abs(max(a) - A_PEAK_AT_300) < PIN_EPS
     assert abs(tv(e) - E_TV_AT_300) < PIN_EPS

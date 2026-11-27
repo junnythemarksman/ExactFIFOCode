@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_sum
+from exactfifo._numerics import nan_ignoring_max, left_fold_sum
 
 
 def node_flows(
@@ -57,7 +57,7 @@ def node_flows(
     if _debug.DEBUG:
         for i in range(n_in):
             if sendings[i] > 1e-12:
-                rs = rust_sum(betas[i])
+                rs = left_fold_sum(betas[i])
                 _debug.check(
                     rs < 1e-9 or abs(rs - 1.0) < 1e-9,
                     f"calc.verify: node_flows in-link {i} beta row sums to {rs}, must be 0 (flow held) or 1",
@@ -110,10 +110,10 @@ def node_flows(
                     s[i][j] = 0.0
                 settled[i] = True
             continue
-        a = rust_max(best_a, 0.0)
+        a = nan_ignoring_max(best_a, 0.0)
         feeders = [i for i in active if s[i][js] > 1e-12]
         demand_capped = [
-            i for i in feeders if rust_sum(s[i][j] for j in range(n_out)) <= weight(i) * a + 1e-12
+            i for i in feeders if left_fold_sum(s[i][j] for j in range(n_out)) <= weight(i) * a + 1e-12
         ]
         if demand_capped:
             # Freeze at full remaining demand; leftover supply goes to the others next pass.
@@ -152,8 +152,9 @@ def assert_node_flows_valid(
     The checks are non-negativity, demand feasibility, supply feasibility,
     conservation per in-link, and flow-maximality (each in-link is either
     demand-capped or feeds an out-link that is at supply). Raises
-    ``AssertionError`` on the first violation. ``priorities`` is accepted for a
-    stable signature and not used. Tolerance 1e-6. Time O(n_in * n_out).
+    ``AssertionError`` on the first violation, also under ``python -O``.
+    ``priorities`` is accepted for a stable signature and not used. Tolerance
+    1e-6. Time O(n_in * n_out).
     """
     del priorities
     n_out = len(receivings)
@@ -161,23 +162,23 @@ def assert_node_flows_valid(
     for i, row in enumerate(q):
         out_sum = 0.0
         for j, qij in enumerate(row):
-            assert qij >= -1e-9, f"calc.verify: negative flow q[{i}][{j}]={qij}"
+            _debug.check(qij >= -1e-9, f"calc.verify: negative flow q[{i}][{j}]={qij}")
             demand_ij = sendings[i] * betas[i][j]
-            assert qij <= demand_ij + eps, f"calc.verify: demand infeasible q[{i}][{j}]={qij} > {demand_ij}"
+            _debug.check(qij <= demand_ij + eps, f"calc.verify: demand infeasible q[{i}][{j}]={qij} > {demand_ij}")
             out_sum += qij
-        assert out_sum <= sendings[i] + eps, f"calc.verify: in-link {i} sent {out_sum} > offered {sendings[i]}"
+        _debug.check(out_sum <= sendings[i] + eps, f"calc.verify: in-link {i} sent {out_sum} > offered {sendings[i]}")
     for j in range(n_out):
-        col = rust_sum(r[j] for r in q)
+        col = left_fold_sum(r[j] for r in q)
         if math.isfinite(receivings[j]):
-            assert col <= receivings[j] + eps, f"calc.verify: out-link {j} flow {col} > supply {receivings[j]}"
+            _debug.check(col <= receivings[j] + eps, f"calc.verify: out-link {j} flow {col} > supply {receivings[j]}")
     at_supply = [
-        math.isfinite(receivings[j]) and abs(rust_sum(r[j] for r in q) - receivings[j]) < eps
+        math.isfinite(receivings[j]) and abs(left_fold_sum(r[j] for r in q) - receivings[j]) < eps
         for j in range(n_out)
     ]
     for i in range(len(q)):
         demand_capped = all(abs(q[i][j] - sendings[i] * betas[i][j]) < eps for j in range(n_out))
         binds = any(betas[i][j] > 1e-12 and at_supply[j] for j in range(n_out))
-        assert demand_capped or binds, f"calc.verify: in-link {i} non-maximal; q[i]={q[i]}"
+        _debug.check(demand_capped or binds, f"calc.verify: in-link {i} non-maximal; q[i]={q[i]}")
 
 
 def effective_priorities(in_q_max: list[float], feed_cap: float) -> list[float]:

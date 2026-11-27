@@ -10,7 +10,7 @@ from collections import deque
 
 import pytest
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.aggregate_ctm import AggregateCtm
 from exactfifo.curves import accumulate
 from exactfifo.demand import DemandProfile, OdDemand
@@ -25,7 +25,7 @@ from exactfifo.exact.release import disaggregate_outflow
 from exactfifo.loader import CollectingSink, LoadParams
 from exactfifo.network import Link, Network, Node, NodeKind
 from exactfifo.routing import routes_for_demand
-from exactfifo.scenarios import sioux_falls, test_network_1, test_network_2, test_network_3
+from exactfifo.scenarios import sioux_falls, network_1, network_2, network_3
 
 
 def grp(a: float, b: float, cohorts: list[tuple[int, float]], id: int = 0) -> TrafficComponent:
@@ -78,10 +78,10 @@ def test_partial_first_group_multiroute_scales_each_route():
 
 def test_split_primitives_conserve_mass():
     q = deque([grp(0.0, 30.0, [(0, 6.0)]), grp(0.0, 30.0, [(1, 4.0)])])
-    before = rust_sum(g.size() for g in q)
+    before = left_fold_sum(g.size() for g in q)
     out = disaggregate_outflow(q, 7.0, 30.0)
-    out_mass = rust_sum(g.size() for g in out)
-    remain = rust_sum(g.size() for g in q)
+    out_mass = left_fold_sum(g.size() for g in out)
+    remain = left_fold_sum(g.size() for g in q)
     assert abs(out_mass - 7.0) < 1e-9
     assert abs(out_mass + remain - before) < 1e-9
 
@@ -113,13 +113,13 @@ def test_aggregate_matches_standard_ctm_on_corridor():
         assert abs(a.up[1][t] - b.up[1][t]) < 1e-9
     assert abs(summ.cumulative_injected - 60.0) < 1e-9
     assert abs(summ.cumulative_exited - 60.0) < 1e-9
-    assert rust_sum(c.occupancy for c in s_ex.steps[-1].cells) < 1e-9
+    assert left_fold_sum(c.occupancy for c in s_ex.steps[-1].cells) < 1e-9
     sinks = sink_cells(g)
     exited = 0.0
     for t, step in enumerate(s_ex.steps):
-        exited += rust_sum(step.cells[c].outflow for c in sinks)
+        exited += left_fold_sum(step.cells[c].outflow for c in sinks)
         injected = 10.0 * min(t + 1, 6)
-        inn = rust_sum(c.occupancy for c in step.cells)
+        inn = left_fold_sum(c.occupancy for c in step.cells)
         assert abs(inn + exited - injected) < 1e-6
 
 
@@ -157,7 +157,7 @@ def test_combined_node_no_overfill_and_conserves_mass():
     sinks = sink_cells(g)
     exited = 0.0
     for step in sink.steps:
-        exited += rust_sum(step.cells[c].outflow for c in sinks)
+        exited += left_fold_sum(step.cells[c].outflow for c in sinks)
     assert abs(exited - summ.cumulative_exited) < 1e-6
     combined_out = {
         oc for j in g.junctions() if len(j.in_cells) > 1 and len(j.out_cells) > 1 for oc in j.out_cells
@@ -237,7 +237,7 @@ def test_paper_bc_example_aligns_intervals():
     r0 = next(c.size for c in g.cohorts if c.route == 0)
     r1 = next(c.size for c in g.cohorts if c.route == 1)
     assert abs(r0 - 2.0) < 1e-9 and abs(r1 - 2.0) < 1e-9
-    assert abs(rust_sum(g.size() for g in out) - 22.0) < 1e-9
+    assert abs(left_fold_sum(g.size() for g in out) - 22.0) < 1e-9
 
 
 def test_two_incells_one_group_each_fully_mix():
@@ -283,9 +283,9 @@ def test_merge_aggregate_matches_standard_ctm_and_conserves_mass():
     sinks = sink_cells(g)
     exited = 0.0
     for t, step in enumerate(s_ex.steps):
-        exited += rust_sum(step.cells[c].outflow for c in sinks)
+        exited += left_fold_sum(step.cells[c].outflow for c in sinks)
         injected = 10.0 * min(t + 1, 10) * 2.0
-        assert abs(rust_sum(c.occupancy for c in step.cells) + exited - injected) < 1e-6
+        assert abs(left_fold_sum(c.occupancy for c in step.cells) + exited - injected) < 1e-6
 
 
 # Diverge.
@@ -340,12 +340,12 @@ def test_diverge_blocking_holdback_and_mass():
     sink = CollectingSink()
     summ, _ = ExactFifoCtm().load_commodity(g, demand, routes, LoadParams(200), [2, 3], sink)
     out2 = g.first_cell_of(2)
-    late2 = rust_sum(sink.steps[t].cells[out2].inflow for t in range(50, 90)) / 40.0
+    late2 = left_fold_sum(sink.steps[t].cells[out2].inflow for t in range(50, 90)) / 40.0
     assert abs(late2 - 1.0) < 0.2
     sinks = sink_cells(g)
     exited = 0.0
     for step in sink.steps:
-        exited += rust_sum(step.cells[c].outflow for c in sinks)
+        exited += left_fold_sum(step.cells[c].outflow for c in sinks)
     assert abs(exited - summ.cumulative_exited) < 1e-6
     assert summ.cumulative_exited <= summ.cumulative_injected + 1e-6
 
@@ -424,7 +424,10 @@ def test_single_cell_link_between_two_merges_violates_disjointness():
 
 def test_scenario_fixtures_have_disjoint_junctions():
     """Test networks 1 and 3 and Sioux Falls. The double ring and the grid city are not ported."""
-    for net in (test_network_1.build()[0], test_network_3.build()[0], sioux_falls.build()[0]):
+    nets = [network_1.build()[0], network_3.build()[0]]
+    if sioux_falls.available():
+        nets.append(sioux_falls.build()[0])
+    for net in nets:
         assert_junction_disjointness(build_cell_graph(net))
 
 
@@ -464,8 +467,27 @@ def test_record_finish_round_trips_links():
 
 def test_network_2_exact_population_is_counted():
     """The growth recorder's attribution closes on the first 20 steps of test network 2."""
-    net, routes, demand = test_network_2.build(test_network_2.Cfg.faithful(False))
+    net, routes, demand = network_2.build(network_2.Cfg.faithful(False))
     g = build_cell_graph(net)
     _, rep = ExactFifoCtm().load_growth(g, demand, routes, LoadParams(20), CollectingSink())
     assert rep.accounting_closes()
     assert len(rep.per_tick) == 20
+
+
+def test_combined_fallback_caps_each_out_cell_at_its_remaining_capacity():
+    """Two cohorts of 5 bound for one out-cell with 3 places left offer 3, not 6."""
+    from exactfifo.exact.components import Cohort, TrafficComponent
+    from exactfifo.exact.general import _fallback_row
+
+    front = TrafficComponent(1, 0.0, 30.0, [Cohort(0, 5.0), Cohort(1, 5.0)])
+    row, offer, blocked = _fallback_row(front, {0: 9, 1: 9}, {9: 3.0}, 1e-9)
+    assert not blocked
+    assert row == {9: 3.0} and offer == 3.0
+    # Released through the diverge, the row lets 3 vehicles leave, not 6.
+    from collections import deque
+
+    from exactfifo.exact.components import IdMinter
+    from exactfifo.exact.diverge import diverge_emit_lineage_rows
+
+    d = diverge_emit_lineage_rows(deque([front]), {0: 9, 1: 9}, offer, row, 30.0, IdMinter(2), [], 0, [0])
+    assert abs(d.y_total - 3.0) < 1e-12

@@ -32,7 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_sum
+from exactfifo._numerics import nan_ignoring_max, left_fold_sum
 from exactfifo.chunks import ChunkCurves
 from exactfifo.exact.record import GroupRecord, SolutionRecord, SplitCause
 from exactfifo.verify.solution_checks import CheckResult, fmt
@@ -96,7 +96,7 @@ def _cause_name(cause: SplitCause) -> str:
 
 def _creation_mass(g: GroupRecord) -> float:
     """Total mass of a component at creation, the sum of its route amounts. Domain ``[0, inf)``."""
-    return rust_sum(m for _, m in g.per_route)
+    return left_fold_sum(m for _, m in g.per_route)
 
 
 def forest_wellformed(run: SolutionRecord) -> CheckResult:
@@ -198,7 +198,7 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
             continue  # reported by forest_wellformed
         entry = shares.get(e.parent)
         if entry is None:
-            total = rust_sum(m for _, m in parent.per_route)
+            total = left_fold_sum(m for _, m in parent.per_route)
             s = {rt: m / total for rt, m in parent.per_route} if total > 0.0 else {}
             entry = (total, s)
             shares[e.parent] = entry
@@ -212,7 +212,7 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
                 continue  # carried by another parent
             route_base = e.parent_mass * share
             expected = e.phi * route_base
-            allowed = tol * rust_max(route_base, 1.0)
+            allowed = tol * nan_ignoring_max(route_base, 1.0)
             if abs(d_child - expected) > allowed:
                 r.fail(
                     e.child,
@@ -238,7 +238,7 @@ def _consumed_by_children(
         parent = groups.get(e.parent)
         if child is None or parent is None:
             continue
-        attributed = rust_sum(
+        attributed = left_fold_sum(
             m for route, m in child.per_route if any(pr == route for pr, _ in parent.per_route)
         )
         consumed[e.parent] = consumed.get(e.parent, 0.0) + attributed
@@ -270,7 +270,7 @@ def tiling_conserved(run: SolutionRecord, tol: float) -> CheckResult:
         mass = _creation_mass(g)
         cons = consumed.get(g.id, 0.0)
         residual = mass - cons - t_mass
-        allowed = tol * rust_max(mass, 1.0)
+        allowed = tol * nan_ignoring_max(mass, 1.0)
         if abs(residual) > allowed:
             r.fail(
                 g.id,
@@ -293,8 +293,8 @@ def live_residual_mass(run: SolutionRecord) -> float:
     groups = {g.id: g for g in run.groups}
     consumed = _consumed_by_children(run, groups)
     terminal_ids = {t.id for t in run.terminals}
-    return rust_sum(
-        rust_max(_creation_mass(g) - consumed.get(g.id, 0.0), 0.0)
+    return left_fold_sum(
+        nan_ignoring_max(_creation_mass(g) - consumed.get(g.id, 0.0), 0.0)
         for g in run.groups
         if g.id not in terminal_ids
     )
@@ -411,7 +411,7 @@ def chunk_crosscheck(run: SolutionRecord, curves: ChunkCurves, tol: float) -> Ch
     """
     r = CheckResult("chunk_crosscheck")
     curve_links = set(curves.links)
-    allowed = rust_max(tol, CROSSCHECK_TOL_FLOOR)
+    allowed = nan_ignoring_max(tol, CROSSCHECK_TOL_FLOOR)
 
     for link in run.links:
         if link not in curve_links:
@@ -439,6 +439,11 @@ def chunk_crosscheck(run: SolutionRecord, curves: ChunkCurves, tol: float) -> Ch
                         f" chunk total {fmt(chunk.total)} (diff {fmt(diff)})",
                     )
     return r
+
+
+def _show_optional(v: int | None) -> str:
+    """The value as text, or ``none`` when it is absent."""
+    return "none" if v is None else str(v)
 
 
 def phi_priority(run: SolutionRecord, tol: float) -> CheckResult:
@@ -493,11 +498,10 @@ def phi_priority(run: SolutionRecord, tol: float) -> CheckResult:
                 entry[2] = e.parent_mass
         else:
             locus = e.cell if e.cell is not None else e.parent
-            show = lambda v: "None" if v is None else f"Some({v})"  # noqa: E731
             r.fail(
                 locus,
                 e.tick,
-                f"edge {e.parent}->{e.child} has cell {show(e.cell)} but g {show(e.g)}"
+                f"edge {e.parent}->{e.child} has cell {_show_optional(e.cell)} but g {_show_optional(e.g)}"
                 " (must be paired)",
             )
 
@@ -520,7 +524,7 @@ def phi_priority(run: SolutionRecord, tol: float) -> CheckResult:
             pid = by_g[g]
             _, last_phi, last_pm = parents[pid]
             remaining = last_pm * (1.0 - last_phi)
-            if remaining > tol * rust_max(last_pm, 1.0):
+            if remaining > tol * nan_ignoring_max(last_pm, 1.0):
                 r.fail(
                     cell,
                     tick,

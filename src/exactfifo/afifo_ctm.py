@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max
+from exactfifo._numerics import nan_ignoring_max
 from exactfifo.curves import CommodityCurves, CommodityCurvesBuilder
 from exactfifo.demand import DemandProfile
 from exactfifo.discretize import CellGraph
@@ -74,7 +74,7 @@ def coalesce_cell(cell: deque[TrafficComponent], arrived: set[int]) -> int:
                     all(a.route < b.route for a, b in zip(acc.cohorts, acc.cohorts[1:])),
                     "calc.verify: coalesce_cell requires the accumulating layer route-sorted",
                 )
-            acc.entry_end_s = rust_max(acc.entry_end_s, g.entry_end_s)
+            acc.entry_end_s = nan_ignoring_max(acc.entry_end_s, g.entry_end_s)
             for c in g.cohorts:
                 idx = bisect.bisect_left(acc.cohorts, c.route, key=lambda x: x.route)
                 if idx < len(acc.cohorts) and acc.cohorts[idx].route == c.route:

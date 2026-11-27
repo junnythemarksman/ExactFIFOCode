@@ -25,7 +25,7 @@ reference in the last bit, which stays within 1e-9.
 from __future__ import annotations
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.aggregate_ctm import intra_link_successor, junction_priorities
 from exactfifo.curves import CommodityCurves, CommodityCurvesBuilder
 from exactfifo.demand import DemandProfile
@@ -139,7 +139,7 @@ class ProportionalCtm:
         for t in range(params.num_steps):
             inflow_r: list[dict[int, float]] = [{} for _ in range(n_cells)]
             outflow_r: list[dict[int, float]] = [{} for _ in range(n_cells)]
-            total_occ = [rust_sum(occ_c[r] for r in sorted(occ_c)) for occ_c in occ]
+            total_occ = [left_fold_sum(occ_c[r] for r in sorted(occ_c)) for occ_c in occ]
 
             # 1. External injection.
             for ei, e in enumerate(demand.entries):
@@ -178,7 +178,7 @@ class ProportionalCtm:
                         if tot <= 0.0:
                             row.append(0.0)
                         else:
-                            subset = rust_sum(
+                            subset = left_fold_sum(
                                 occ[ic][r] for r in sorted(occ[ic]) if next_on_route.get((ic, r)) == oc
                             )
                             row.append(subset / tot)
@@ -190,7 +190,7 @@ class ProportionalCtm:
                         if flow <= 0.0:
                             continue
                         members = [r for r in sorted(occ[ic]) if next_on_route.get((ic, r)) == oc]
-                        subset_sum = rust_sum(occ[ic][r] for r in members)
+                        subset_sum = left_fold_sum(occ[ic][r] for r in members)
                         if subset_sum > 0.0:
                             for r in members:
                                 flow_r = flow * occ[ic][r] / subset_sum
@@ -239,7 +239,7 @@ class ProportionalCtm:
             step = StepState(t, snapshot)
 
             if _debug.DEBUG:
-                in_network = rust_sum(cs.occupancy for cs in snapshot)
+                in_network = left_fold_sum(cs.occupancy for cs in snapshot)
                 balance = in_network + cumulative_exited - cumulative_injected
                 _debug.calc_ctm.debug("t=%d mass balance %r", t, balance)
                 _debug.check(abs(balance) < 1e-6, f"proportional CTM mass imbalance at t={t}: {balance}")

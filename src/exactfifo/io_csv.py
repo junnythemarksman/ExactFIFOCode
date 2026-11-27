@@ -8,13 +8,15 @@ fields as the header, and numeric fields must not carry surrounding whitespace.
 
 The demand file has the columns ``Orig, Dest, VehType, Duration, Number``
 followed by one column per period. Rows may differ in length, and numeric
-fields are trimmed before parsing.
+fields are trimmed before parsing. A period value must be finite and at least
+0. Files are read as UTF-8, and a leading byte order mark is skipped.
 """
 from __future__ import annotations
 
 import csv
 import io
 import logging
+import math
 import re
 from pathlib import Path
 
@@ -122,12 +124,15 @@ def read_network_from(nodes_text: str, links_text: str) -> Network:
 def read_network(node_path: str | Path, link_path: str | Path) -> Network:
     """Parse and validate a network from a node file and a link file."""
     return read_network_from(
-        Path(node_path).read_text(encoding="utf-8"), Path(link_path).read_text(encoding="utf-8")
+        Path(node_path).read_text(encoding="utf-8-sig"), Path(link_path).read_text(encoding="utf-8-sig")
     )
 
 
 def read_demand_from(text: str) -> DemandProfile:
-    """Parse demand from in-memory CSV text. The first row is the header."""
+    """Parse demand from in-memory CSV text. The first row is the header.
+
+    Raises ``IoError`` when a period value is negative, infinite or NaN.
+    """
     rows = _rows(text)
     entries = []
     for r in rows[1:]:
@@ -138,10 +143,13 @@ def read_demand_from(text: str) -> DemandProfile:
         origin = parse_int(r[0].strip())
         dest = parse_int(r[1].strip())
         per_period = [parse_float(s.strip()) for s in r[5:]]
+        for v in per_period:
+            if not (math.isfinite(v) and v >= 0.0):
+                raise IoError(f"demand of {origin} to {dest} has a period value {v!r}; it must be finite and at least 0")
         entries.append(OdDemand(origin, dest, per_period))
     return DemandProfile(entries)
 
 
 def read_demand(path: str | Path) -> DemandProfile:
     """Parse demand from a file."""
-    return read_demand_from(Path(path).read_text(encoding="utf-8"))
+    return read_demand_from(Path(path).read_text(encoding="utf-8-sig"))

@@ -1,7 +1,7 @@
 """Unit tests for the curves, the aggregate CTM and the proportional CTM."""
 from __future__ import annotations
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.aggregate_ctm import AggregateCtm
 from exactfifo.curves import CommodityCurvesBuilder, accumulate
 from exactfifo.demand import DemandProfile, OdDemand
@@ -68,7 +68,7 @@ def congested_2y_demand() -> DemandProfile:
 def route_sum_matches_total(cc, links):
     for l in links:
         last = len(cc.total_down[l]) - 1
-        s = rust_sum(cc.down[(l, i)][last] for i in range(cc.n_routes) if (l, i) in cc.down)
+        s = left_fold_sum(cc.down[(l, i)][last] for i in range(cc.n_routes) if (l, i) in cc.down)
         assert abs(s - cc.total_down[l][last]) < 1e-6
 
 
@@ -166,11 +166,11 @@ def check_mass_and_drain(g, sink, summary, injected_per_step, expected):
         for c, cell in enumerate(step.cells):
             if not g.succ[c] and g.is_sink(c):
                 exited += cell.outflow
-        in_network = rust_sum(c.occupancy for c in step.cells)
+        in_network = left_fold_sum(c.occupancy for c in step.cells)
         assert abs(in_network + exited - injected) < 1e-9, f"mass imbalance at t={t}"
     assert abs(summary.cumulative_injected - expected) < 1e-9
     assert abs(summary.cumulative_exited - expected) < 1e-6
-    assert abs(rust_sum(c.occupancy for c in sink.steps[-1].cells)) < 1e-6
+    assert abs(left_fold_sum(c.occupancy for c in sink.steps[-1].cells)) < 1e-6
 
 
 def test_commodity_conserves_mass_and_no_negative_occ_on_congested_2y():
@@ -223,7 +223,7 @@ def test_commodity_handles_skewed_composition_at_diverge():
     summary, cc, min_occ = ProportionalCtm().run(g, demand, routes, LoadParams(200), links, sink, True)
 
     def inj(t):
-        return rust_sum(e.per_period[t] if t < len(e.per_period) else 0.0 for e in demand.entries)
+        return left_fold_sum(e.per_period[t] if t < len(e.per_period) else 0.0 for e in demand.entries)
 
     check_mass_and_drain(g, sink, summary, inj, 100.0)
     assert min_occ >= -1e-9

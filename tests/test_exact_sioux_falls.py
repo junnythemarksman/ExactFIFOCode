@@ -17,6 +17,7 @@ from exactfifo.scenarios import sioux_falls
 from exactfifo.scenarios.sioux_falls import expected as exp
 
 
+@pytest.mark.skipif(not sioux_falls.available(), reason="run python scripts/fetch_sioux_falls.py first")
 @pytest.mark.slow
 def test_sioux_falls_growth_pins():
     net, demand = sioux_falls.build()

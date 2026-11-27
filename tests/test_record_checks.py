@@ -26,7 +26,7 @@ from exactfifo.exact.record import (
 )
 from exactfifo.loader import CollectingSink, LoadParams
 from exactfifo.routing import routes_for_demand
-from exactfifo.scenarios import test_network_1, test_network_3
+from exactfifo.scenarios import network_1, network_3
 from exactfifo.verify.record_checks import (
     TOL_DEFAULT,
     _resolve_min_tail_pos,
@@ -256,7 +256,7 @@ def test_crosscheck_skipped_when_none():
 
 # (groups, edges, terminals) of the reference solution records.
 PINS = {"test_network_1": (155, 151, 97), "test_network_3": (211, 191, 82)}
-SCENARIOS = {"test_network_1": test_network_1, "test_network_3": test_network_3}
+SCENARIOS = {"test_network_1": network_1, "test_network_3": network_3}
 RECORD_CHECKS = [
     "forest_wellformed",
     "split_proportional",

@@ -9,8 +9,11 @@ phases, all of which read the occupancies frozen at the start of the step.
    the sending and receiving functions, and of every in-cell of a pure merge
    from the node model.
 3. Release: take ``y`` vehicles from the front of each such cell's queue
-   (``exactfifo.exact.release``). All releases happen before any delivery, so
-   traffic delivered in this step cannot leave again in it.
+   (``exactfifo.exact.release``). Pure diverges and general intersections
+   release later, after the deliveries of phase 4. Traffic that arrives in a
+   step still cannot leave in it, because sending flows come from the
+   start-of-step occupancy and releases take from the front while arrivals
+   join the back.
 4. Deliver: push the released parts of a one-to-one cell to the back of its
    successor's queue, and remove the released parts of a sink cell from the
    network.
@@ -37,7 +40,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.chunks import ChunkCurves, ChunkCurvesBuilder
 from exactfifo.curves import CommodityCurves, CommodityCurvesBuilder
 from exactfifo.demand import DemandProfile
@@ -165,10 +168,10 @@ class LineageRecorder(FlowRecorder):
         self.builder = builder
 
     def on_departure(self, id: int, cell: int, per_route: list[tuple[int, float]]) -> None:
-        self.builder.on_departure(id, cell, rust_sum(v for _, v in per_route))
+        self.builder.on_departure(id, cell, left_fold_sum(v for _, v in per_route))
 
     def on_arrival(self, id: int, cell: int, per_route: list[tuple[int, float]]) -> None:
-        self.builder.on_arrival(id, cell, rust_sum(v for _, v in per_route))
+        self.builder.on_arrival(id, cell, left_fold_sum(v for _, v in per_route))
 
     def on_group_created(self, id, tick, cell, cause, per_route) -> None:
         self.builder.on_group_created(id, tick, cell, cause, per_route)
@@ -341,7 +344,7 @@ def forward_junction_stage(
     for id_, cell, per_route in stage.head_departures:
         for route, size in per_route:
             recorder.on_outflow(cell, route, size)
-        outflow[cell] += rust_sum(s for _, s in per_route)
+        outflow[cell] += left_fold_sum(s for _, s in per_route)
         recorder.on_departure(id_, cell, per_route)
     for cell, group, per_route, inflow_delta in stage.pushes:
         for route, size in per_route:
@@ -518,7 +521,7 @@ class ExactFifoCtm:
 
         for t in range(params.num_steps):
             # 1. Start-of-step occupancy.
-            occ = [rust_sum(g.size() for g in q) for q in cells]
+            occ = [left_fold_sum(g.size() for g in q) for q in cells]
 
             # 2. Outflow of one-to-one and sink cells, then of pure-merge in-cells.
             y = [0.0] * n_cells
@@ -645,14 +648,14 @@ class ExactFifoCtm:
 
             # 9. End-of-step record.
             snapshot = [
-                CellState(rust_sum(g.size() for g in cells[c]), inflow[c], outflow[c]) for c in range(n_cells)
+                CellState(left_fold_sum(g.size() for g in cells[c]), inflow[c], outflow[c]) for c in range(n_cells)
             ]
             recorder.on_population(t, sum(len(q) for q in cells))
             recorder.commit(t)
             step = StepState(t, snapshot)
 
             if trace_on or _debug.DEBUG:
-                in_network = rust_sum(cs.occupancy for cs in snapshot)
+                in_network = left_fold_sum(cs.occupancy for cs in snapshot)
                 balance = in_network + cumulative_exited - cumulative_injected
                 if trace_on:
                     trace("mass balance", t=t, balance=balance)

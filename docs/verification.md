@@ -1,0 +1,189 @@
+# Verification
+
+The package checks a finished run without running a simulation again. It has two sets of checks. The seven solution checks in `src/exactfifo/verify/solution_checks.py` read the per-step cell records that every model variant writes. The six record checks in `src/exactfifo/verify/record_checks.py` read the solution record that only E-FIFO-CTM writes. A third layer of checks runs inside the models while `EXACTFIFO_DEBUG=1` is set.
+
+Each check returns a `CheckResult` with its name, whether it passed and up to 64 failure locations. A failure location holds a cell id or another id named below, a time step and a description. `verify_solution` and `verify_record` run their checks and report `overall`, which is true only when every check passed.
+
+```mermaid
+flowchart TB
+    RUN["Finished run"]
+    STEPS["Per-step cell records"]
+    NETP["Network and clock tick"]
+    CURV["Per-route curves"]
+    REC["Solution record"]
+    CHK["Chunk curves of the same run"]
+
+    subgraph Solution["verify_solution"]
+        S1["occupancy_bounds"]
+        S2["cell_flow_conservation"]
+        S3["flow_conservation"]
+        S4["flow_maximal"]
+        S5["merge_rule"]
+        S6["cfl"]
+        S7["inflow_breakdown"]
+    end
+    subgraph Record["verify_record"]
+        R1["forest_wellformed"]
+        R2["split_proportional"]
+        R3["tiling_conserved"]
+        R4["order_preserved"]
+        R5["phi_priority"]
+        R6["chunk_crosscheck"]
+    end
+
+    RUN --> STEPS
+    RUN --> CURV
+    RUN --> REC
+    RUN --> CHK
+    STEPS --> S1
+    STEPS --> S2
+    STEPS --> S3
+    STEPS --> S4
+    STEPS --> S5
+    NETP --> S6
+    STEPS --> S7
+    CURV -.->|"when given"| S7
+    REC --> R1
+    REC --> R2
+    REC --> R3
+    REC --> R4
+    REC --> R5
+    REC --> R6
+    CHK -.->|"when given"| R6
+
+    classDef src fill:#f0f9ff,stroke:#0891b2,stroke-width:2px,color:#1e293b
+    classDef sol fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e293b
+    classDef rec fill:#faf5ff,stroke:#7c3aed,stroke-width:2px,color:#1e293b
+    class RUN,STEPS,NETP,CURV,REC,CHK src
+    class S1,S2,S3,S4,S5,S6,S7 sol
+    class R1,R2,R3,R4,R5,R6 rec
+```
+
+## Solution checks
+
+`verify_solution(steps, graph, net, params, curves=None, tol=1e-6)` runs the first six checks always and `inflow_breakdown` only when `curves` is given. The default slack is `TOL_SOLUTION = 1e-6`. Three checks raise the slack to at least `RECOMPUTE_TOL_FLOOR = 1e-3`. Two of them, `flow_maximal` and `merge_rule`, recompute flows from occupancy, and recomputed flows carry larger rounding error than sums of occupancy. The third, `inflow_breakdown`, does not recompute flows. It compares the cumulative curves with the recorded outflow.
+
+### occupancy_bounds
+
+A cell holds a non-negative number of vehicles and never more than its jam occupancy $N$. The check fails when an occupancy is below $-\text{tol}$ or above $N + \text{tol}$. Dummy cells have infinite $N$ and so have no upper bound. A failure means the model created vehicles out of nothing or overfilled a cell.
+
+### cell_flow_conservation
+
+Vehicles are neither created nor lost inside a cell. The occupancy at the end of step $t$ must therefore equal the occupancy at the end of step $t-1$ plus the inflow minus the outflow of step $t$.
+
+$$
+\big|\, n_t - (n_{t-1} + \text{in}_t - \text{out}_t) \,\big| \le \text{tol}
+$$
+
+For E-FIFO-CTM this is a real cross-check, because its occupancy is the sum of its traffic components and its flows are counted separately. For the aggregate CTM it holds by construction. A failure means one of the two bookkeepings lost or invented vehicles.
+
+### flow_conservation
+
+A node stores no vehicles. In each step the total outflow of the cells entering a junction must equal the total inflow of the cells leaving it, within `tol`. A failure is placed at the junction's first entering cell. It means a junction delivered more or less than it received.
+
+### flow_maximal
+
+Between two cells in series the CTM sends $\min(S, R)$, both computed from the occupancies at the start of the step (Daganzo, 1994). A smaller flow holds vehicles back without cause, and a larger one overfills the receiving cell. The check covers only cells with one successor that is not a sink and whose successor has one predecessor. Junction cells are covered by the node-model checks and by `merge_rule`. The check fails when the recorded outflow differs from the recomputed value by more than $\max(\text{tol}, 10^{-3})$.
+
+### merge_rule
+
+A cell with several predecessors can accept at most its receiving flow, computed from its occupancy at the start of the step, or from 0 before the first step. The check fails when the inflow exceeds a finite receiving flow by more than $\max(\text{tol}, 10^{-3})$. This is a coarse check of the merge. The exact share of each entering cell is checked by the node model while the run is in progress.
+
+### cfl
+
+The CTM is stable only when no vehicle can cross more than one cell in one step. This is the Courant condition, and it is a property of the network and the clock tick, not of the run. The check fails when the Courant number of a real link exceeds $1 + 10^{-9}$ (`CFL_TOL`). The cell length is the free speed times the clock tick, so the Courant number is 1 by construction. The check can therefore fail only for a free speed that is not positive, which the network constructor already rejects. Rounding the number of cells does not show up here. It changes the modeled link length to the number of cells times the cell length, which changes free-flow time and storage (see `docs/architecture.md`). Dummy links are skipped. The failure's `cell` is the link's position in the network's link list, and its time step is 0.
+
+### inflow_breakdown
+
+A run records flow twice, once as per-step cell outflow and once as cumulative curves summed over routes at each recorded link's exit. The outflow of a link's last cell in step $t$ must equal the increase of the link's total exit curve from step $t-1$ to step $t$. The check fails when the two differ by more than $\max(\text{tol}, 10^{-3})$. A failure means one of the two recordings lost or invented flow.
+
+## Record checks
+
+`verify_record(run, curves=None, tol=1e-9)` runs the first five checks always and `chunk_crosscheck` only when chunk curves are given. The default slack is `TOL_DEFAULT = 1e-9`. The checks follow Bar-Gera and Carey (2017), who define FIFO through the order of traffic components. Every component that enters a link must leave it in the same order, and a component split by a cell boundary or a node keeps the route mix of the component it came from. E-FIFO-CTM is built to have these properties, and these checks test them on the record instead of assuming them.
+
+### forest_wellformed
+
+Every traffic component either enters from demand or is cut from earlier components. Each of its routes must come from exactly one parent, or the ancestor of a vehicle, and with it the order the vehicle inherits, is not defined. The check fails in four cases. An edge names an unknown component, a child is created before its parent, a component that was not injected has no parent, or one of a child's routes is carried by no parent or by two or more. The check is exact and needs no tolerance. The failure's `cell` is a component id.
+
+### split_proportional
+
+Under FIFO a cut through a component takes the same fraction $\phi$ of every route in it, so the route mix never changes (Bar-Gera and Carey, 2017, equation 13b). For each edge and each route that the child shares with the parent, the child's amount must match the following value.
+
+$$
+d^{\text{child}}_r = \phi \cdot m^{\text{parent}} \cdot \text{share}_r, \qquad
+\big|\, d^{\text{child}}_r - \phi\, m^{\text{parent}}\, \text{share}_r \,\big| \le \text{tol} \cdot \max\big(m^{\text{parent}} \text{share}_r,\ 1\big)
+$$
+
+Here $m^{\text{parent}}$ is the parent's mass at the split as recorded on the edge, and $\text{share}_r$ is the route's share of the parent's mass at creation. All children cut by one event share that base. A route the parent does not carry belongs to another parent and is skipped. The check relies on `forest_wellformed` for the single source of each route and on `tiling_conserved` to audit the recorded parent mass.
+
+### tiling_conserved
+
+A component's mass at creation must equal the mass it passed to its children plus the mass it had when it ended. The check fails when the remainder exceeds $\text{tol} \cdot \max(\text{mass}, 1)$. Components with no end record are still in the network when the run stops, so they are not checked. The helper `live_residual_mass` returns the mass they still hold, and the golden tests require it to be below 1e-6 because all demand on test networks 1 and 3 leaves within the run.
+
+### order_preserved
+
+Under FIFO the components leave a link in the order they entered it (Bar-Gera and Carey, 2017, equation 13a). For each recorded link the check walks the exit sequence. It maps each component to the earliest entry position of itself or of its nearest ancestors that entered the link. These positions must not decrease along the exit sequence. Equal positions are allowed, because one entering component can leave as several children. Components with no ancestor on the link are skipped. The search up the parent edges uses an explicit stack, so a long chain of parents cannot exhaust the call stack, and a cycle in the parents cannot make it loop. The check is exact. The failure's `cell` is the position in the exit sequence where the order first breaks.
+
+### phi_priority
+
+In one step a cell releases its components in priority order. Priorities 1 to $k-1$ leave whole and only priority $k$ may leave in part. So at most one released component stays partly behind. Every edge that records a cut at a cell carries the cell and its priority `g`. Edges with neither come from the window cuts of a merge. Such cuts touch no queue, and the check skips them. For each cell and step the check requires the following.
+
+- The cell and `g` are both present or both absent, and `g` is at least 1.
+- All cuts of one parent carry the same `g`, and different parents carry different values of `g`.
+- Every parent except the one with the highest `g` is fully released. The mass left after its last cut, $m^{\text{parent}}(1 - \phi)$, must be at most $\text{tol} \cdot \max(m^{\text{parent}}, 1)$.
+
+The condition is on the remaining mass and not on $\phi$, because the engine retires dust through its 1e-12 floors. The record cannot show whether the priorities start at 1 without gaps, because components that leave whole are not cut and leave no edge. Their order is covered by `order_preserved`.
+
+### chunk_crosscheck
+
+The engine records each link crossing twice, in the solution record and as chunk curves, through separate code. For every link in both recordings, the number of entries and of exits must agree, and the mass at each position must agree within $\max(\text{tol}, 10^{-9})$. This check guards the recording, not the algorithm. The failure's `cell` is the link id.
+
+## Checks inside the models
+
+While `EXACTFIFO_DEBUG=1` is set, the models check their own invariants as they run. A failed check raises `AssertionError` at once.
+
+- Every model checks the mass balance of each step to 1e-6.
+- `node_flows` rejects a row of turning fractions that sums to neither 0 nor 1 within 1e-9. It then checks its result for non-negativity, demand and supply limits, conservation and flow-maximality to 1e-6, so that each in-link is either served in full or feeds an out-link that is full.
+- The release, the diverge and the merge each check that they conserve mass to 1e-6.
+- `oriented_partition` checks that no out-cell's capacity is promised twice.
+- A pure merge checks that the exit intervals of each in-cell tile the step without gaps or overlaps.
+- The proportional CTM and the exact engine check that no route amount is below -1e-9.
+- A-FIFO-CTM checks that the arrivals of a step form a contiguous run at the back of each queue and that at most one arrival component remains after its merge.
+
+These checks only read values, so a run with them on gives the same numbers as a run with them off.
+
+## How the tests show that each check catches its own failure
+
+A check that never fails proves nothing. The tests therefore plant one defect at a time and require that exactly the intended check fails and no other.
+
+The solution checks are planted on copies of the E-FIFO-CTM reference records of test networks 1 and 3 (`tests/test_solution_checks.py`). Each defect changes the smallest thing that breaks one property and keeps the others consistent.
+
+| Check | Planted defect |
+|---|---|
+| `occupancy_bounds` | Every occupancy of one dummy sink cell is lowered by 1 vehicle. The cell's balance still holds, so only the sign is wrong. |
+| `cell_flow_conservation` | One occupancy of a dummy sink cell is raised by 5 vehicles in one step, and nothing else reads that value. |
+| `flow_conservation` | The inflow of the first cell behind a junction is raised by 1e-4 vehicles in one step, with its occupancy raised from then on. This is inside the 1e-3 slack of the other checks but outside the 1e-6 slack of this one. |
+| `flow_maximal` | One step holds back 0.5 vehicles between two cells of one link and the next step releases them, so every balance still holds. |
+| `merge_rule` | One merge cell's jam occupancy is cut to the largest occupancy it ever held, so a recorded inflow exceeds what it could receive. |
+| `cfl` | One real link gets a free speed of 0, placed past the network constructor that would reject it. |
+| `inflow_breakdown` | One link's total exit curve is raised by 1 vehicle from one step on. |
+
+The record checks are planted on copies of the reference solution records of test networks 1 and 3 (`tests/test_record_checks.py`).
+
+| Check | Planted defect |
+|---|---|
+| `forest_wellformed` | One child's creation is moved to before its parent's. |
+| `split_proportional` | One split fraction is raised by 10 percent. |
+| `tiling_conserved` | One component is reported to end with 1 more vehicle than it held. |
+| `order_preserved` | Two adjacent exits whose entry positions differ are swapped. |
+| `phi_priority` | Three defects are planted in turn. One cut gets priority 0, one cut loses its cell but keeps its priority, and one parent takes the priority of another parent cut in the same cell and step. |
+| `chunk_crosscheck` | One chunk total is raised by 1 vehicle. |
+
+The duplicate-priority defect needs a cell and step in which two parents were cut. The test skips that case if a record has none. The tests also run each check on small hand-built records, one clean and one with a single defect per check. They pin the sizes of the reference records at 155 components, 151 edges and 97 ends on test network 1, and 211, 191 and 82 on test network 3.
+
+On clean data every check passes. The solution checks pass on the reference records of all four variants on test networks 1, 2 and 3. They also pass on runs of the proportional CTM and E-FIFO-CTM on a small two-origin network and, in slow tests, on Sioux Falls over 500 steps. The record checks pass on the reference solution records of test networks 1 and 3, including the cross-check against the chunk curves of a fresh run.
+
+## References
+
+- Bar-Gera, H., Carey, M., 2017. Representation requirements for perfect first-in-first-out verification in continuous flow dynamic models. Transportation Research Part B 100, 284-301. https://doi.org/10.1016/j.trb.2017.02.002
+- Daganzo, C.F., 1994. The cell transmission model: a dynamic representation of highway traffic consistent with the hydrodynamic theory. Transportation Research Part B 28 (4), 269-287. https://doi.org/10.1016/0191-2615(94)90002-7

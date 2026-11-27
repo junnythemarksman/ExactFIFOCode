@@ -23,7 +23,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_min, rust_sum
+from exactfifo._numerics import nan_ignoring_min, left_fold_sum
 from exactfifo.discretize import CellGraph
 from exactfifo.exact.components import (
     Cohort,
@@ -153,7 +153,7 @@ def diverge_emit_lineage_rows(
             continue
         if remaining_send <= 1e-12:
             break
-        x_g_star = rust_min(x_g, remaining_send)
+        x_g_star = nan_ignoring_min(x_g, remaining_send)
         send_frac = x_g_star / x_g
         # Demand of this component for each out-cell, accumulated in cohort order.
         sub: dict[int, float] = {}
@@ -169,7 +169,7 @@ def diverge_emit_lineage_rows(
             potential = sub_size * send_frac
             if potential > 1e-12:
                 rr = remaining_recv.get(oc, 0.0)
-                f = rust_min(f, rust_min(rr / potential, 1.0))
+                f = nan_ignoring_min(f, nan_ignoring_min(rr / potential, 1.0))
         exit_frac = f * send_frac
         if trace_on:
             trace(
@@ -222,7 +222,7 @@ def diverge_emit_lineage_rows(
             for c in cohorts:
                 combined.append(Cohort(c.route, c.size))
             child_id = ids.mint()
-            moved_mass = rust_sum(c.size for c in cohorts)
+            moved_mass = left_fold_sum(c.size for c in cohorts)
             edges.append(RawEdge(parent_id, child_id, exit_frac, parent_mass, moved_mass, in_cell, rank))
             per_out.setdefault(oc, []).append(TrafficComponent(child_id, lo, hi, cohorts))
         combined.sort(key=lambda c: c.route)
@@ -230,8 +230,8 @@ def diverge_emit_lineage_rows(
 
     result = DivergeOut(per_out, in_departures, y_total)
     if _debug.DEBUG:
-        per_out_mass = rust_sum(g.size() for oc in per_out for g in per_out[oc])
-        dep_mass = rust_sum(g.size() for g in in_departures)
+        per_out_mass = left_fold_sum(g.size() for oc in per_out for g in per_out[oc])
+        dep_mass = left_fold_sum(g.size() for g in in_departures)
         _debug.check(
             abs(per_out_mass - y_total) < 1e-6,
             f"calc.verify: diverge_emit per_out {per_out_mass} != y_total {y_total}",
@@ -287,7 +287,7 @@ def compute_diverge_stage(
             per_route = filtered_per_route(g)
             if not per_route:
                 continue
-            inflow_delta = rust_sum(s for _, s in per_route)
+            inflow_delta = left_fold_sum(s for _, s in per_route)
             stage.pushes.append((oc, g, per_route, inflow_delta))
             diverge_pushes += 1
     stage.split_delta = diverge_delta + diverge_pushes

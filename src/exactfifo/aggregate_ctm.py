@@ -8,7 +8,7 @@ track the order of vehicles.
 from __future__ import annotations
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_sum
+from exactfifo._numerics import nan_ignoring_max, left_fold_sum
 from exactfifo.demand import DemandProfile
 from exactfifo.discretize import CellGraph
 from exactfifo.flow import flow_1to1, receiving, sending
@@ -44,7 +44,7 @@ def junction_priorities(graph: CellGraph, in_cells: list[int], out_cells: list[i
     for c in out_cells:
         q = graph.cells[c].q_max
         if math.isfinite(q):
-            feed_cap = rust_max(feed_cap, q)
+            feed_cap = nan_ignoring_max(feed_cap, q)
     in_q_max = [graph.cells[c].q_max for c in in_cells]
     return effective_priorities(in_q_max, feed_cap)
 
@@ -132,7 +132,7 @@ class AggregateCtm:
                     betas = [[tf.beta(j_idx, ic, oc) for oc in junc.out_cells] for ic in junc.in_cells]
                 if _debug.DEBUG:
                     for ii, ic in enumerate(junc.in_cells):
-                        if sendings[ii] > 1e-9 and rust_sum(betas[ii]) < 1e-9:
+                        if sendings[ii] > 1e-9 and left_fold_sum(betas[ii]) < 1e-9:
                             _debug.calc_ctm.warning(
                                 "junction %d in-cell %d has demand %r but no turning coverage; flow held",
                                 junc.node, ic, sendings[ii],
@@ -157,7 +157,7 @@ class AggregateCtm:
             step = StepState(t, snapshot)
 
             if _debug.DEBUG:
-                in_network = rust_sum(cs.occupancy for cs in snapshot)
+                in_network = left_fold_sum(cs.occupancy for cs in snapshot)
                 balance = in_network + cumulative_exited - cumulative_injected
                 _debug.calc_ctm.debug("t=%d mass balance %r", t, balance)
                 _debug.check(abs(balance) < 1e-6, f"CTM mass imbalance at t={t}: {balance}")

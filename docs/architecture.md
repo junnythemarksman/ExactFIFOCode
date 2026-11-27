@@ -1,0 +1,248 @@
+# Architecture
+
+This document describes how the package is organized. It covers the modules one by one, the main data types, the order of work in a run, the logging and the rules the code follows for floating-point arithmetic. Every formula and constant here is taken from the source in `src/exactfifo/`.
+
+## Overview
+
+The package has three layers. The first layer prepares a run. It reads or builds a network, cuts it into cells and finds routes. The second layer holds the four model variants, which move traffic step by step. The third layer reads a finished run, through the solution checks, the record checks and the metrics.
+
+```mermaid
+flowchart TB
+    subgraph Prep["Preparation"]
+        IO["io_csv"]
+        NETW["network"]
+        DISC["discretize"]
+        ROUT["routing and paths"]
+        DEMD["demand"]
+    end
+    subgraph Models["Model variants"]
+        AGG["aggregate_ctm"]
+        PROP["proportional_ctm"]
+        EXA["exact.engine"]
+        AF["afifo_ctm"]
+    end
+    subgraph Shared["Shared physics"]
+        FLOW["flow"]
+        NODE["node_model"]
+        TURN["turning"]
+    end
+    subgraph Exact["Exact engine parts"]
+        COMP["exact.components"]
+        REL["exact.release"]
+        MRG["exact.merge"]
+        DIV["exact.diverge"]
+        GEN["exact.general"]
+        RECD["exact.record"]
+    end
+    subgraph Read["Reading a run"]
+        CUR["curves and chunks"]
+        VER["verify"]
+        MET["metrics"]
+    end
+
+    IO --> NETW
+    IO --> DEMD
+    NETW --> DISC
+    NETW --> ROUT
+    DISC --> AGG
+    DISC --> PROP
+    DISC --> EXA
+    AGG --> FLOW
+    AGG --> NODE
+    AGG --> TURN
+    PROP --> FLOW
+    PROP --> NODE
+    EXA --> FLOW
+    EXA --> NODE
+    EXA --> REL
+    EXA --> MRG
+    EXA --> DIV
+    EXA --> GEN
+    EXA --> RECD
+    REL --> COMP
+    GEN --> DIV
+    GEN --> MRG
+    AF -->|"wraps"| EXA
+    EXA --> CUR
+    PROP --> CUR
+    CUR --> VER
+    CUR --> MET
+    RECD --> VER
+
+    classDef prep fill:#f0f9ff,stroke:#0891b2,stroke-width:2px,color:#1e293b
+    classDef model fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e293b
+    classDef phys fill:#f8fafc,stroke:#1e293b,stroke-width:1px,color:#1e293b
+    classDef ex fill:#faf5ff,stroke:#7c3aed,stroke-width:2px,color:#1e293b
+    classDef read fill:#f0fdf4,stroke:#059669,stroke-width:2px,color:#1e293b
+    class IO,NETW,DISC,ROUT,DEMD prep
+    class AGG,PROP,EXA,AF model
+    class FLOW,NODE,TURN phys
+    class COMP,REL,MRG,DIV,GEN,RECD ex
+    class CUR,VER,MET read
+```
+
+## Identifiers and units
+
+Node and link ids are `int` values read from the network files. Cell ids are 0-based `int` indices into `CellGraph.cells`. Vehicle amounts are `float` values, and fractional vehicles are expected because the model is a fluid model. Link attributes keep the units of the input files. Free speed is in km/h, length in m, jam density in veh/km and capacity in veh/h. Cell quantities are in vehicles, and flows are in vehicles per clock tick.
+
+## Modules
+
+### Preparation
+
+`network.py` holds `Node`, `Link`, `NodeKind` and `Network`. A node is `REGULAR`, `ORIGIN` or `DESTINATION`, read from the CSV types `SndNode`, `o-centroid` and `d-centroid`. The `Network` constructor rejects duplicate node ids, duplicate link ids and links that name an unknown node. It also requires every real link to have a positive and finite free speed, jam density and capacity and a finite length of at least 0. Dummy links are connectors and are not checked. Nodes are kept in ascending id order, which fixes the order in which the discretization visits them. Links keep their input order.
+
+`io_csv.py` reads three files. The node file has the columns `NodeID, X, Y, Type`. The link file has `LinkID, StNode, EnNode, FFTT, MinHW(0.1s/veh), dummy, FreeSpd(km/hour), Length(m), Jamdens(veh/km), Capacity`. The demand file has `Orig, Dest, VehType, Duration, Number` followed by one column per period. Number parsing is strict, so a field with surrounding whitespace or an underscore raises `IoError`.
+
+`demand.py` holds `OdDemand`, the vehicles that leave one origin for one destination in each clock period, and `DemandProfile`, the list of such entries.
+
+`discretize.py` cuts each link into cells. A cell is as long as the distance a vehicle covers at free-flow speed in one clock tick. The Courant number is the distance covered in one tick divided by the cell length, so it is 1 by construction for every real link. The `cfl` check can therefore fail only for a link with a free speed that is not positive. For a real link with free speed $v$ in km/h, length $L$ in m, jam density $k_j$ in veh/km, capacity $C$ in veh/h and clock tick $\Delta t$ in s, the code computes the following quantities.
+
+$$
+\ell = v \cdot \frac{\Delta t}{3600} \cdot 1000, \qquad
+n_{\text{cells}} = \max\left(\operatorname{round}\left(\frac{L}{\ell}\right),\, 1\right), \qquad
+N = k_j \cdot \frac{\ell}{1000}, \qquad
+Q = C \cdot \frac{\Delta t}{3600}
+$$
+
+Here $\ell$ is the cell length in m, $N$ (`n_max`) is the jam occupancy of a cell and $Q$ (`q_max`) is the largest flow per tick, both in vehicles. The rounding sends halves away from zero. Rounding the cell count changes the modeled length of a link to $n_{\text{cells}} \cdot \ell$ whenever $L$ is not a multiple of $\ell$. That changes the link's free-flow time and its storage. The shipped networks are not affected. A link of 1000 m at 40 km/h is exactly 3 cells of 333.3 m. Test network 2 uses links of 500 m with cells of 500 m. Every Sioux Falls length is a multiple of the 500 m cell. A dummy link becomes one cell with infinite `n_max` and `q_max`. The default tick is 30 s (`DiscretizeParams.clock_tick_s`). A test link of 1000 m at 40 km/h with 135 veh/km and 1800 veh/h gives 3 cells, each with `n_max` 45 and `q_max` 15.
+
+The cell graph joins consecutive cells of a link. At each node it joins the last cell of every in-link to the first cell of every out-link. A node with at least one in-link and one out-link becomes a `Junction` with its in-cells and out-cells in link order. Entry cells are the first cells of links that start at an origin, and sink cells are the last cells of links that end at a destination.
+
+`routing.py` finds one route per origin-destination pair by Dijkstra's algorithm. The weight of a link is its free-flow travel time in seconds, `length_m / (free_speed_kmh * 1000 / 3600)`, which is infinite when the free speed is not positive or not finite. A later path replaces an earlier one only when it is strictly shorter. `routes_for_demand` skips pairs with no positive demand and pairs that cannot be reached. `align_entries_to_routes` maps each demand entry to the route that carries it. `paths.py` expands a route into the cells it passes.
+
+### Shared physics
+
+`flow.py` holds the per-cell equations of Daganzo (1994, 1995). With occupancy $n$, flow capacity $Q$ and jam occupancy $N$, they read as follows.
+
+$$
+S = \min(n, Q), \qquad R = \min\big(Q,\ \max(N - n, 0)\big), \qquad y = \min(S_{\text{up}}, R_{\text{down}})
+$$
+
+$S$ is the sending flow, the most a cell can send in one tick. $R$ is the receiving flow, the most a cell can accept. It is the receiving function of Daganzo (1994) with the ratio of backward wave speed to free speed equal to 1. Congestion therefore moves back at the free speed, and the fundamental diagram is a trapezoid whenever $N > 2Q$. Every link of 1800 veh/h on test networks 1 and 3 has $N = 3Q$. Every real link of Sioux Falls has $N = 4Q$ up to the rounding of its link file. The free space is clamped at 0, so a cell that is over full by rounding error reports no space rather than negative space.
+
+`node_model.py` resolves a junction into turn flows with `node_flows`. Supply is shared in proportion to in-link priority, which is the in-link capacity. `docs/exact_fifo.md` explains the algorithm. `effective_priorities` replaces the infinite capacity of a connector by a finite feed capacity, or by 1e6 when that feed capacity is not finite and positive. The aggregate and proportional CTM pass the largest finite capacity among the junction's out-cells, and the exact engine passes the capacity of the merge cell at a pure merge. At general intersections the exact engine does not call `effective_priorities`. There `oriented_partition` uses the raw cell capacity, so a connector in-cell has infinite priority. `node_flows` serves in-links with infinite priority first as a dominant tier, so a connector in-cell is served before any road in-cell.
+
+`turning.py` computes fixed turning fractions for the aggregate CTM. Each route adds the total demand of its pair to every turn it takes. The totals are then normalized per in-cell so that the fractions of an in-cell sum to 1.
+
+### Model variants
+
+`aggregate_ctm.py` runs the aggregate CTM. Each step injects demand, moves flow between cells of one link, resolves every junction with `node_flows` and the fixed turning fractions, lets sink cells absorb their sending flow and updates occupancies.
+
+`proportional_ctm.py` runs the CTM with one occupancy per route in each cell. Aggregate flows follow the same equations. At a junction the fraction of in-cell $i$ bound for out-cell $j$ is the occupancy of the routes in $i$ whose next cell is $j$, divided by the total occupancy of $i$. Every flow is then split among routes in proportion to their occupancy.
+
+`exact/engine.py` runs E-FIFO-CTM, and `afifo_ctm.py` wraps the same engine with an end-of-step merge. The engine reports events to a `FlowRecorder`. Its subclasses `CommodityRecorder`, `ChunkRecorder`, `LineageRecorder` and `GrowthRecorder` build the curves, the chunk sequences, the solution record and the component counts. The methods `load_commodity`, `load_chunks`, `load_lineage` and `load_growth` choose the recorder.
+
+### Reading a run
+
+`curves.py` builds per-route cumulative curves at both ends of each recorded link. `chunks.py` records the ordered slices of a link's flow and converts per-step curves into one slice per step. `verify/` holds the checks and `metrics/` holds the metrics.
+
+### Command-line tool
+
+`cli.py` holds the `list`, `run` and `verify` commands, and `__main__.py` lets them run as `python -m exactfifo`. Each network has its own runner, which builds the network, runs the requested variants and attaches the pins of the scenario module's `expected` class to the metrics. One E-FIFO-CTM run can feed several recorders at once through a recorder that forwards every event. A test checks that this gives the same curves, chunks and solution record as separate runs. The README lists the commands and their options.
+
+## Data types
+
+| Type | Module | What it holds |
+|---|---|---|
+| `Network` | `network` | It holds the validated nodes in ascending id order and the links in input order. |
+| `CellGraph` | `discretize` | It holds the cells, the successor and predecessor lists, the first and last cell of each link, the entry and sink cells, the junctions and the clock tick. |
+| `Route` | `routing` | It holds the origin, the destination, the node ids and the link ids of one route, with one more node than links. |
+| `StepState` | `loader` | It holds the step index and one `CellState` per cell, with the occupancy after the step and the inflow and outflow during it. |
+| `CommodityCurves` | `curves` | It holds `up[(link, route)][t]` and `down[(link, route)][t]`, the cumulative counts that entered and left a link by the end of step `t`, and their totals per link. |
+| `ChunkCurves` | `chunks` | It holds for each link the `tail` chunks that entered it and the `head` chunks that left it, in FIFO order, each with a total and per-route amounts. |
+| `SolutionRecord` | `exact.record` | It holds every component at creation, every split edge, every end of a component and the order of components at both ends of each recorded link. |
+
+A loader never holds the whole history. It passes each `StepState` to a sink as soon as it is computed. `CollectingSink` keeps every step and is the sink the tests use.
+
+## The order of work in a run
+
+```mermaid
+sequenceDiagram
+    participant User as Caller
+    participant Prep as Network preparation
+    participant Model as Model variant
+    participant Rec as Recorder
+    participant Sink as Step sink
+    participant Read as Checks and metrics
+
+    User->>Prep: build or read the network and demand
+    Prep-->>User: CellGraph and routes
+    User->>Model: load with LoadParams(num_steps)
+    loop every time step
+        Model->>Rec: per-route flows, departures, arrivals, splits
+        Model->>Sink: StepState of the step
+    end
+    Model-->>User: LoadSummary and the recorder output
+    User->>Read: step records, curves, chunks, solution record
+    Read-->>User: check reports and metric values
+```
+
+A run follows these steps.
+
+1. A scenario module builds a `Network` and a `DemandProfile`, or `io_csv` reads them from files.
+2. `build_cell_graph` turns the network into a `CellGraph` for one clock tick.
+3. `routes_for_demand` finds one route per pair. Test network 2 passes its own four routes instead.
+4. A model variant runs for `LoadParams.num_steps` steps. Each step goes to the sink, and the recorder collects curves, chunks or the solution record.
+5. The run returns a `LoadSummary` with the number of steps and the cumulative injected and exited vehicles.
+6. `verify_solution`, `verify_record` and the metric functions read the outputs.
+
+## Logging and debug checks
+
+Two switches control extra output. Neither changes a result.
+
+The environment variable `EXACTFIFO_DEBUG=1` turns on invariant checks. The function `_debug.set_debug(True)` does the same at run time and also sets the `calc` and `perf` loggers to DEBUG level. The command-line option `--debug` calls it. They check the mass balance of every step to 1e-6, that no occupancy or route amount is negative beyond -1e-9, that every node-model solution is valid and that every split conserves mass. They only read values, so a run with them on gives the same numbers as a run with them off. A failed check raises `AssertionError`.
+
+```bash
+# Run the fast tests with every invariant check on
+EXACTFIFO_DEBUG=1 python -m pytest -q -m "not slow"
+```
+
+The package logs through the standard `logging` module under these names.
+
+| Logger | What it reports |
+|---|---|
+| `calc.ctm` | It logs the mass balance of each step of the two CTM variants and warns about an in-cell with demand but no turning fraction. |
+| `calc.exactfifo` | It logs the decisions of the exact engine, such as diverge blocking, the rounds at general intersections and the mass balance. Each event carries its numbers in the record attribute `fields`. |
+| `calc.verify` | It logs the overall result of the checks and the per-link scores of the metrics. |
+| `perf.ctm` | It logs the start of a run with its number of steps. |
+| `perf.discretize` | It logs the number of cells of a new cell graph. |
+| `perf.io` | It logs the number of nodes and links read from CSV files. |
+| `perf.cli` | It logs the network, the variants and the step count of each command-line run. |
+
+The events of `calc.exactfifo` are built only when that logger is enabled at DEBUG level, so they cost one level check when it is off. The `calc.ctm` and `calc.verify` messages are written only while the debug switch is on. The command-line tool prints the numeric fields of each event after its message when it runs with `--debug`. In your own code, the following snippet does the same.
+
+```python
+import logging
+
+class ShowFields(logging.Filter):
+    """Copy the numeric fields of an exact-engine event into the message text."""
+    def filter(self, record):
+        record.fields_text = getattr(record, "fields", "")
+        return True
+
+handler = logging.StreamHandler()
+handler.addFilter(ShowFields())
+handler.setFormatter(logging.Formatter("%(name)s %(message)s %(fields_text)s"))
+logging.basicConfig(level=logging.DEBUG, handlers=[handler])
+```
+
+The general intersection writes one message at ERROR level on `calc.exactfifo` if its hard round cap is ever hit. `docs/general_intersections.md` describes that cap.
+
+## Float rules
+
+The stored traces in `tests/golden` were written by an earlier implementation of the same model that is not public. The tests compare this package with those traces value for value. The code follows a few fixed rules for floating-point arithmetic, which make its results agree with the reference traces bit for bit.
+
+- Sums use `left_fold_sum`, a plain left-to-right fold that starts at `-0.0`. The built-in `sum` uses compensated summation since Python 3.12, so it can return different bits. Starting at `-0.0` also makes the sum of an empty list `-0.0`, as the reference traces do.
+- Rounding uses `round_half_away`, which sends halves away from zero. The built-in `round` sends halves to the nearest even number. The code computes `x - trunc(x)` exactly, so a value just below one half, such as 0.49999999999999994, rounds down.
+- Minimum and maximum use `nan_ignoring_min` and `nan_ignoring_max`, which ignore a NaN operand.
+- Close values in a sorted list are merged with `dedup_by`, which compares each value with the last one kept.
+- Heap entries in Dijkstra's algorithm compare by cost alone. Entries with equal cost compare equal, so ties pop in the order the heap operations leave them, as in the earlier implementation.
+- Where the earlier implementation iterates over a hash map whose order changes from run to run, this package iterates in ascending key order. This affects the turning fractions of an in-cell with three or more turns and some sums of the proportional CTM in cells with three or more routes. These values agree with the reference traces within 1e-9 rather than bit for bit. The exact engine depends on no such order, so its golden tests need no tolerance.
+
+Other running totals, such as the per-cell inflow and outflow of a step, start at `0.0` as in the earlier implementation. The rules above apply only where the code calls the helpers.
+
+The tolerances in the code are fixed constants. E-FIFO-CTM keeps FIFO order exactly up to floating-point rounding and the three tolerances below.
+
+- Route amounts and components at or below 1e-12 count as float noise and are pruned (`exact/release.py`, `exact/diverge.py`, `exact/merge.py`).
+- A component leaves whole at a diverge when its exit fraction is within 1e-9 of 1 (`exact/diverge.py`).
+- Merge breakpoints closer than 1e-9 are kept once (`exact/merge.py`).

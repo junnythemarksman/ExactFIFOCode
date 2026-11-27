@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 
 from exactfifo import _debug
-from exactfifo._numerics import dedup_by, rust_sum
+from exactfifo._numerics import dedup_by, left_fold_sum
 from exactfifo.exact.components import (
     Cohort,
     IdMinter,
@@ -100,7 +100,7 @@ def merge_breakpoint_split_lineage(
                         contributors.append((g.id, frac, g.size()))
                     break
         routes = sorted(per_route)
-        total = rust_sum(per_route[r] for r in routes)
+        total = left_fold_sum(per_route[r] for r in routes)
         if total > 1e-12:
             cohorts = [Cohort(r, per_route[r]) for r in routes]
             child_id = ids.mint()
@@ -108,8 +108,8 @@ def merge_breakpoint_split_lineage(
                 edges.append(RawEdge(parent_id, child_id, frac, parent_mass, frac * parent_mass, None, None))
             out.append(TrafficComponent(child_id, lo, hi, cohorts))
     if _debug.DEBUG:
-        in_mass = rust_sum(g.size() for groups in per_incell for g in groups)
-        out_mass = rust_sum(g.size() for g in out)
+        in_mass = left_fold_sum(g.size() for groups in per_incell for g in groups)
+        out_mass = left_fold_sum(g.size() for g in out)
         _debug.check(
             abs(in_mass - out_mass) < 1e-6,
             f"calc.verify: merge_breakpoint_split in {in_mass} != out {out_mass}",

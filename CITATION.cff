@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata in this file."
+type: software
+title: "ExactFIFOCode: exact first-in first-out cell transmission model in Python"
+authors:
+  - family-names: "Peque"
+    given-names: "Genaro"
+    name-suffix: "Jr."
+version: 0.1.0
+date-released: 2026-11-27
+license: MIT
+repository-code: "https://github.com/junnythemarksman/ExactFIFOCode"

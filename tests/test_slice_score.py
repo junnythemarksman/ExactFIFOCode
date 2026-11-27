@@ -1,4 +1,6 @@
 """Tests for the slice score."""
+import pytest
+
 from exactfifo.chunks import Chunk, ChunkCurves, RouteChunks
 from exactfifo.metrics.slice_score import fifo_deviation_chunks
 
@@ -46,3 +48,10 @@ def test_links_without_tail_or_volume_are_skipped():
     )
     dev = fifo_deviation_chunks(c, 0.5)
     assert dev.per_link == {} and dev.network_max == 0.0 and dev.network_mean == 0.0
+
+
+@pytest.mark.parametrize("dv", [0.0, -0.5, float("nan"), float("inf")])
+def test_spacing_must_be_positive_and_finite(dv):
+    rc = RouteChunks(tail=[ch(10.0, [(0, 10.0)])], head=[ch(10.0, [(0, 10.0)])])
+    with pytest.raises(ValueError, match="dv"):
+        fifo_deviation_chunks(curves(rc), dv)

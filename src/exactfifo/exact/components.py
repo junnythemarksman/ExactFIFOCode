@@ -4,10 +4,11 @@ A traffic component is a slice of vehicles that entered a cell together. It
 records the routes of its vehicles (one amount per route) and the interval of
 the time step during which it crossed the last cell boundary. The vehicles of a
 component are treated as fully mixed, so the component has one route mix that
-holds for every part of it. Bar-Gera and Carey (2017) call these bundles. The
-engine keeps the components of each cell in a queue ordered by entry, front
-first. Vehicles leave a cell only from the front of its queue, which is what
-keeps first-in first-out (FIFO) order.
+holds for every part of it. Bar-Gera and Carey (2017) use single-route
+cohorts and cohort-bundles. A component mixes routes, so it is only analogous
+to their bundles. The engine keeps the components of each cell in a queue
+ordered by entry, front first. Vehicles leave a cell only from the front of
+its queue, which is what keeps first-in first-out (FIFO) order.
 
 Every new component gets an identifier from an ``IdMinter`` so that the
 solution record can follow each one from its creation to its end. A component
@@ -94,10 +95,6 @@ class TrafficComponent:
             f"TrafficComponent(id={self.id}, entry=({self.entry_start_s!r}, {self.entry_end_s!r}), "
             f"cohorts={self.cohorts!r})"
         )
-
-
-# The name the reference implementation uses for a traffic component.
-CohortGroup = TrafficComponent
 
 
 @dataclass(slots=True)

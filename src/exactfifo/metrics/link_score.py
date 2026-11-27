@@ -14,10 +14,11 @@ mixes their shares. A link that keeps FIFO can therefore score above 0.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 
-from exactfifo._debug import DEBUG
-from exactfifo._numerics import rust_max, rust_min, rust_sum
+from exactfifo import _debug
+from exactfifo._numerics import nan_ignoring_max, nan_ignoring_min, left_fold_sum
 
 _log = logging.getLogger("calc.verify")
 
@@ -86,7 +87,7 @@ def _flow_weighted_mean_tt(up: list[float], down: list[float], clock_tick_s: flo
         while s < len(up) and up[s] < level - 1e-9:
             s += 1
         s_eff = s if s < len(up) else t
-        tt = rust_max(float(t) - float(s_eff), 0.0) * clock_tick_s
+        tt = nan_ignoring_max(float(t) - float(s_eff), 0.0) * clock_tick_s
         weighted_sum += tt * inc
         weight_total += inc
     if weight_total > 0.0:
@@ -99,10 +100,10 @@ def _network_summary(per_link: dict[int, LinkDeviation]) -> tuple[float, float]:
     ids = sorted(per_link)
     network_max = 0.0
     for link in ids:
-        network_max = rust_max(network_max, per_link[link].composition_tv)
-    total_volume = rust_sum(per_link[link].volume for link in ids)
+        network_max = nan_ignoring_max(network_max, per_link[link].composition_tv)
+    total_volume = left_fold_sum(per_link[link].volume for link in ids)
     if total_volume > 0.0:
-        weighted = rust_sum(per_link[link].composition_tv * per_link[link].volume for link in ids)
+        weighted = left_fold_sum(per_link[link].composition_tv * per_link[link].volume for link in ids)
         network_mean = weighted / total_volume
     else:
         network_mean = 0.0
@@ -124,11 +125,16 @@ def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
 
     Domain: ``dv > 0`` and ``clock_tick_s > 0``, and ``curves`` is a
     ``CommodityCurves`` with per-route curves. Links with no exit total or
-    with g_a <= 0 are skipped. Codomain: scores in [0, 1]. Guards: curves
-    carrying only link totals raise ``ValueError``, since a zero from them
-    would read as a clean run. Time O(links * (g_a / dv) * (T + n_routes))
+    with g_a <= 0 are skipped. Codomain: scores in [0, 1]. Guards: a ``dv``
+    or ``clock_tick_s`` that is not positive and finite raises
+    ``ValueError``, and so do curves carrying only link totals, since a zero
+    from them would read as a clean run. Time O(links * (g_a / dv) * (T + n_routes))
     for the scores and O(links * n_routes * T) for the travel-time spread.
     """
+    if not (dv > 0.0 and math.isfinite(dv)):
+        raise ValueError(f"dv must be positive and finite, got {dv!r}")
+    if not (clock_tick_s > 0.0 and math.isfinite(clock_tick_s)):
+        raise ValueError(f"clock_tick_s must be positive and finite, got {clock_tick_s!r}")
     if not curves.up and curves.total_up:
         raise ValueError(
             "CommodityCurves carries per-link totals but no per-route curves, so no "
@@ -179,14 +185,14 @@ def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
             hi = float("-inf")
             lo = float("inf")
             for m in route_means:
-                hi = rust_max(hi, m)
+                hi = nan_ignoring_max(hi, m)
             for m in route_means:
-                lo = rust_min(lo, m)
+                lo = nan_ignoring_min(lo, m)
             max_tt_spread_s = hi - lo
         else:
             max_tt_spread_s = 0.0
 
-        if DEBUG:
+        if _debug.DEBUG:
             _log.debug(
                 "link score link=%s composition_tv=%r max_tt_spread_s=%r volume=%r",
                 a, composition_tv, max_tt_spread_s, g_a,

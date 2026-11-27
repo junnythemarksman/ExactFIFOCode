@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.demand import DemandProfile
 from exactfifo.discretize import CellGraph
 from exactfifo.network import Network
@@ -46,7 +46,7 @@ def compute(
     od_demand: dict[tuple[int, int], float] = {}
     for e in demand.entries:
         key = (e.origin, e.dest)
-        od_demand[key] = od_demand.get(key, 0.0) + rust_sum(e.per_period)
+        od_demand[key] = od_demand.get(key, 0.0) + left_fold_sum(e.per_period)
 
     node_to_junction: dict[int, int] = {}
     for idx, j in enumerate(graph.junctions()):

@@ -24,8 +24,9 @@ step.
 The rounds end when no in-cell offers anything or every out-cell is full. A
 round cap guards termination. Past a first cap a fallback serves each
 in-cell's front component directly against the remaining capacity, so that
-dust left at a queue front cannot stall the loop. Past a second cap the loop
-stops with an error log.
+dust left at a queue front cannot stall the loop. The fallback caps each
+out-cell at its remaining receiving capacity. Past a second cap the loop stops
+with an error log.
 
 After the rounds, the parts each in-cell released in successive rounds are
 placed on one timeline of the time step, round after round, and each out-cell
@@ -38,7 +39,7 @@ import math
 from collections import deque
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_min, rust_sum
+from exactfifo._numerics import nan_ignoring_max, nan_ignoring_min, left_fold_sum
 from exactfifo.discretize import CellGraph
 from exactfifo.exact.components import (
     IdMinter,
@@ -114,7 +115,7 @@ def oriented_partition(
     ascending order. Time O(n_out * n_in^2) from ``node_flows``.
     """
     n_in = len(demand)
-    totals = [rust_sum(row[k] for k in sorted(row)) for row in demand]
+    totals = [left_fold_sum(row[k] for k in sorted(row)) for row in demand]
     partition: list[dict[int, float]] = [{} for _ in range(n_in)]
     out_cells = sorted({k for row in demand for k in row})
     for oc in out_cells:
@@ -136,7 +137,7 @@ def oriented_partition(
     if _debug.DEBUG:
         for oc, r in recv.items():
             if math.isfinite(r):
-                claimed = rust_sum(row.get(oc, 0.0) for row in partition)
+                claimed = left_fold_sum(row.get(oc, 0.0) for row in partition)
                 _debug.check(
                     claimed <= r + 1e-6,
                     f"calc.verify: oriented_partition double-commit on out-cell {oc}: {claimed} > recv {r}",
@@ -144,8 +145,31 @@ def oriented_partition(
     return partition
 
 
-# Rows are dictionaries kept in ascending key order, so the sorted-row form is the same function.
-oriented_partition_rows = oriented_partition
+def _fallback_row(
+    front: TrafficComponent, oc_of: dict[int, int], remaining_recv: dict[int, float], eps: float
+) -> tuple[dict[int, float], float, bool]:
+    """The fallback's offer of one front component: per-out-cell amounts, their total, and a block flag.
+
+    The component is blocked when one of its cohorts above ``eps`` needs an
+    out-cell whose remaining receiving capacity is at most ``eps``. Otherwise
+    each cohort takes at most its size and at most what its out-cell can still
+    receive after the cohorts before it, so cohorts that share an out-cell
+    never together exceed its remaining receiving capacity. Time O(routes).
+    """
+    row: dict[int, float] = {}
+    left: dict[int, float] = {}
+    offer = 0.0
+    for c in front.cohorts:
+        oc = oc_of[c.route]
+        recv = remaining_recv.get(oc, 0.0)
+        if recv <= eps and c.size > eps:
+            return row, offer, True
+        room = left.get(oc, nan_ignoring_max(recv, 0.0))
+        take = nan_ignoring_min(c.size, room)
+        left[oc] = room - take
+        _row_add(row, oc, take)
+        offer += take
+    return row, offer, False
 
 
 def compute_combined_stage(
@@ -170,9 +194,14 @@ def compute_combined_stage(
 
     Termination. With ``legacy_cap = components + out-cells + 2`` the fallback
     runs in every round after ``legacy_cap``, and the loop stops when a
-    fallback round releases nothing. The hard cap is ``2 * legacy_cap +
-    components + in-cells + out-cells + 4`` rounds, past which the loop stops
-    with an error log and the time step keeps what it released so far.
+    fallback round releases nothing. The fallback serves each in-cell's front
+    component directly and caps each out-cell at its remaining receiving
+    capacity, so cohorts bound for one out-cell never together exceed it. The
+    hard cap is ``2 * legacy_cap + components + in-cells + out-cells + 4``
+    rounds. When it is hit, the loop stops, logs one message at ERROR level on
+    ``calc.exactfifo`` and keeps what it released so far. Vehicles not
+    released stay in their in-cell queues for the next time step, so mass is
+    conserved, but that step may leave receiving capacity unused.
 
     The release timeline of in-cell ``k`` maps a round's local stamp ``s`` to
     ``(base + s / tick_s * y_round) / y_k * tick_s``, where ``y_k`` is the
@@ -207,7 +236,7 @@ def compute_combined_stage(
         nonlocal combined_delta
         remaining_send[k] -= d.y_total
         for oc, groups in d.per_out.items():
-            emitted = rust_sum(g.size() for g in groups)
+            emitted = left_fold_sum(g.size() for g in groups)
             if oc in remaining_recv:
                 remaining_recv[oc] -= emitted
         emitted_total[k] += d.y_total
@@ -253,7 +282,7 @@ def compute_combined_stage(
         if trace_on:
             for k, i in enumerate(in_cells):
                 if offer_mass[k] > eps:
-                    share_sum = rust_sum(shares[k][oc] for oc in sorted(shares[k]))
+                    share_sum = left_fold_sum(shares[k][oc] for oc in sorted(shares[k]))
                     trace(
                         "combined round offer/partition",
                         round=rounds, in_cell=i, offer=offer_mass[k], share_sum=share_sum,
@@ -298,20 +327,8 @@ def compute_combined_stage(
             for k, i in enumerate(in_cells):
                 if not in_deques[k]:
                     continue
-                front = in_deques[k][0]
                 oc_of = out_cell_of[i]
-                row: dict[int, float] = {}
-                offer = 0.0
-                blocked = False
-                for c in front.cohorts:
-                    oc = oc_of[c.route]
-                    recv = remaining_recv.get(oc, 0.0)
-                    if recv <= eps and c.size > eps:
-                        blocked = True
-                        break
-                    take = rust_min(c.size, rust_max(recv, 0.0))
-                    _row_add(row, oc, take)
-                    offer += take
+                row, offer, blocked = _fallback_row(in_deques[k][0], oc_of, remaining_recv, eps)
                 if blocked or offer <= 0.0:
                     continue
                 len_before = len(in_deques[k])

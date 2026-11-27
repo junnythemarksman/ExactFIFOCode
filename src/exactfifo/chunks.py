@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 
 # Chunks whose total flow is at or below this value are float noise and skipped.
 MIN_CHUNK_TOTAL = 1e-12
@@ -16,7 +16,13 @@ MIN_CHUNK_TOTAL = 1e-12
 
 @dataclass
 class Chunk:
-    """A slice of flow. Invariant: ``total`` equals the sum of ``per_route`` amounts."""
+    """A slice of flow with its total and its amount per route.
+
+    For the chunks an engine records, ``total`` is the sum of the ``per_route``
+    amounts. ``commodity_to_chunks`` instead sets ``total`` to the increase of
+    the link's total curve over the step and does not recompute it, so there it
+    may differ from the per-route sum by float rounding.
+    """
 
     total: float
     per_route: list[tuple[int, float]]
@@ -45,7 +51,7 @@ class ChunkCurves:
 
 def _route_total(per_route: list[tuple[int, float]]) -> float:
     """Sum the route amounts of one chunk by a left fold from negative zero."""
-    return rust_sum(v for _, v in per_route)
+    return left_fold_sum(v for _, v in per_route)
 
 
 class ChunkCurvesBuilder:

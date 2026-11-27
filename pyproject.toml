@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,6 +11,14 @@ requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "Genaro Peque, Jr." }]
 dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Repository = "https://github.com/junnythemarksman/ExactFIFOCode"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
@@ -23,4 +31,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "tests"]
 markers = ["slow: runs that take more than a few seconds (Sioux Falls)"]

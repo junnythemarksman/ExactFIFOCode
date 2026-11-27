@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_min, rust_sum
+from exactfifo._numerics import nan_ignoring_min, left_fold_sum
 from exactfifo.exact.components import Cohort, IdMinter, RawEdge, TrafficComponent
 
 
@@ -81,11 +81,11 @@ def disaggregate_outflow_lineage(
             for c in front.cohorts:
                 c.size *= 1.0 - f
             fragment_id = ids.mint()
-            moved_mass = rust_sum(c.size for c in exited)
+            moved_mass = left_fold_sum(c.size for c in exited)
             edges.append(RawEdge(parent_id, fragment_id, f, gsize, moved_mass, None, rank + 1))
             exiting.append(TrafficComponent(fragment_id, 0.0, 0.0, exited))
             remaining = 0.0
-    total = rust_sum(g.size() for g in exiting)
+    total = left_fold_sum(g.size() for g in exiting)
     if total > 0.0:
         acc = 0.0
         for g in exiting:
@@ -94,10 +94,10 @@ def disaggregate_outflow_lineage(
             acc += s
             g.entry_end_s = acc / total * tick_s
     if _debug.DEBUG:
-        exited_mass = rust_sum(g.size() for g in exiting)
-        left = rust_sum(g.size() for g in groups)
+        exited_mass = left_fold_sum(g.size() for g in exiting)
+        left = left_fold_sum(g.size() for g in groups)
         _debug.check(
-            abs(exited_mass - rust_min(y, exited_mass + left)) < 1e-6,
+            abs(exited_mass - nan_ignoring_min(y, exited_mass + left)) < 1e-6,
             f"calc.verify: disaggregate_outflow exited {exited_mass} != requested min(y={y}, avail)",
         )
     return exiting

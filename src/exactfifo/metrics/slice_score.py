@@ -12,9 +12,10 @@ carries no travel-time spread, because chunks carry no clock time.
 from __future__ import annotations
 
 import logging
+import math
 
-from exactfifo._debug import DEBUG
-from exactfifo._numerics import rust_sum
+from exactfifo import _debug
+from exactfifo._numerics import left_fold_sum
 from exactfifo.metrics.link_score import FifoDeviation, LinkDeviation, _network_summary
 
 _log = logging.getLogger("calc.verify")
@@ -68,17 +69,20 @@ def fifo_deviation_chunks(curves, dv: float) -> FifoDeviation:
 
     for k = 1, 2, ... while k dv <= g_a + 1e-9, where s_in_r(v) and
     s_out_r(v) are route r's shares in the entry and exit chunks that hold
-    count v. Domain: ``dv > 0`` and ``curves`` is a ``ChunkCurves``. Links
+    count v. Domain: ``dv > 0`` and finite, otherwise ``ValueError``, and
+    ``curves`` is a ``ChunkCurves``. Links
     with no chunk record, with g_a <= 0 or with no entry chunks are skipped.
     Codomain: scores in [0, 1], with ``max_tt_spread_s`` always 0.
     Time O(links * (g_a / dv) * (chunks per link + n_routes)).
     """
+    if not (dv > 0.0 and math.isfinite(dv)):
+        raise ValueError(f"dv must be positive and finite, got {dv!r}")
     per_link: dict[int, LinkDeviation] = {}
     for a in curves.links:
         rc = curves.per_link.get(a)
         if rc is None:
             continue
-        g_a = rust_sum(c.total for c in rc.head)
+        g_a = left_fold_sum(c.total for c in rc.head)
         if g_a <= 0.0 or not rc.tail:
             continue
         tail_prefix = _prefix(rc.tail)
@@ -92,12 +96,12 @@ def fifo_deviation_chunks(curves, dv: float) -> FifoDeviation:
                 break
             share_tail = _share_at(rc.tail, tail_prefix, v, curves.n_routes)
             share_head = _share_at(rc.head, head_prefix, v, curves.n_routes)
-            tv_v = rust_sum(abs(t - h) for t, h in zip(share_tail, share_head))
+            tv_v = left_fold_sum(abs(t - h) for t, h in zip(share_tail, share_head))
             tv_acc += 0.5 * tv_v * dv
             k += 1
         composition_tv = tv_acc / g_a
 
-        if DEBUG:
+        if _debug.DEBUG:
             _log.debug("slice score link=%s composition_tv=%r volume=%r", a, composition_tv, g_a)
         per_link[a] = LinkDeviation(composition_tv=composition_tv, max_tt_spread_s=0.0, volume=g_a)
 

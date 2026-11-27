@@ -10,19 +10,25 @@ is not tracked by version control.
 The derivation is as follows.
 
 * Every link gets a uniform free speed of 60 km/h. Its length is the speed times
-  the free-flow time, so a free-flow time of 6 minutes gives 6000 m.
-* The jam density is four times the capacity divided by the speed, which gives a
-  backward wave speed of about 20 km/h.
+  the free-flow time, so a free-flow time of 6 minutes gives 6000 m. The TNTP
+  file gives free-flow times in units of 0.01 h, and the script reads them as
+  minutes.
+* The jam density is four times the capacity divided by the speed, so a cell
+  can hold four times the vehicles it holds at capacity. The receiving flow of
+  the model has no wave-speed factor, so congestion moves back at the free speed.
 * Each of the 24 zones becomes a physical node ``z`` plus an origin centroid
   ``100 + z`` and a destination centroid ``200 + z``. Dummy connectors
   ``1000 + z`` (from ``100 + z`` to ``z``) and ``2000 + z`` (from ``z`` to
   ``200 + z``) join them to the network.
 * Demand is the origin-destination matrix scaled to 10 percent and spread
   uniformly over 60 periods of 30 s (a duration of 1800 s). Pairs with zero
-  demand and intrazonal pairs are left out.
+  demand and intrazonal pairs are left out. The TNTP matrix is already 0.1 of
+  the daily flows of LeBlanc et al. (1975), so the demand is 1 percent of them.
 
 The script finally checks that each output file has the expected SHA-256 digest,
-so the derived files are byte-identical to the reference inputs.
+so the derived files are byte-identical to the reference inputs. It writes the
+three files to ``.part`` files and renames them only after all three are
+written. A failed download prints one line and exits with code 1.
 
 Usage: ``python scripts/fetch_sioux_falls.py [--out DIR]``.
 """
@@ -31,6 +37,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -163,23 +170,29 @@ def derive(net: str, trips: str, nodes: str) -> dict[str, bytes]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    description = __doc__.splitlines()[0] if __doc__ else "Fetch the Sioux Falls input files."
+    ap = argparse.ArgumentParser(description=description)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args(argv)
 
-    files = derive(
-        download("SiouxFalls_net.tntp"),
-        download("SiouxFalls_trips.tntp"),
-        download("SiouxFalls_node.tntp"),
-    )
+    try:
+        sources = [download(n) for n in ("SiouxFalls_net.tntp", "SiouxFalls_trips.tntp", "SiouxFalls_node.tntp")]
+    except (urllib.error.URLError, TimeoutError) as e:
+        # HTTPError is a subclass of URLError, so it is caught here too.
+        print(f"download failed: {e}", file=sys.stderr)
+        return 1
+    files = derive(*sources)
     bad = [n for n, data in files.items() if _sha256(data) != OUTPUT_SHA256[n]]
     if bad:
         print(f"derived files differ from the reference inputs: {bad}", file=sys.stderr)
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
+    # Write every file to a .part file first, and rename only once all three are
+    # written, so a failed write never leaves a mix of old and new files.
+    parts = {name: args.out / (name + ".part") for name in files}
     for name, data in files.items():
-        part = args.out / (name + ".part")
-        part.write_bytes(data)
+        parts[name].write_bytes(data)
+    for name, part in parts.items():
         part.replace(args.out / name)
     print(f"wrote {len(files)} files to {args.out}; all digests match")
     return 0

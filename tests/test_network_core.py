@@ -6,7 +6,7 @@ import math
 import pytest
 
 from exactfifo import _debug
-from exactfifo._numerics import dedup_by, rust_round, rust_sum
+from exactfifo._numerics import dedup_by, round_half_away, left_fold_sum
 from exactfifo.demand import DemandProfile, OdDemand
 from exactfifo.discretize import (
     CellKind,
@@ -43,18 +43,18 @@ def lk(id, s, e, dummy=False, spd=40.0, length=1000.0, cap=1800.0) -> Link:
 # Numerics helpers.
 
 
-def test_rust_round_ties_away_from_zero_and_near_half():
-    assert rust_round(0.5) == 1.0
-    assert rust_round(2.5) == 3.0
-    assert rust_round(-2.5) == -3.0
-    assert rust_round(0.49999999999999994) == 0.0
-    assert math.copysign(1.0, rust_round(-0.3)) == -1.0
-    assert math.isinf(rust_round(math.inf))
+def test_round_half_away_ties_away_from_zero_and_near_half():
+    assert round_half_away(0.5) == 1.0
+    assert round_half_away(2.5) == 3.0
+    assert round_half_away(-2.5) == -3.0
+    assert round_half_away(0.49999999999999994) == 0.0
+    assert math.copysign(1.0, round_half_away(-0.3)) == -1.0
+    assert math.isinf(round_half_away(math.inf))
 
 
-def test_rust_sum_is_left_fold_from_negative_zero():
-    assert math.copysign(1.0, rust_sum([])) == -1.0
-    assert rust_sum([1e16, 1.0, -1e16]) == 0.0
+def test_left_fold_sum_is_left_fold_from_negative_zero():
+    assert math.copysign(1.0, left_fold_sum([])) == -1.0
+    assert left_fold_sum([1e16, 1.0, -1e16]) == 0.0
 
 
 def test_dedup_by_compares_with_last_kept():
@@ -346,3 +346,21 @@ def test_strict_float_parsing_rejects_whitespace_and_underscores():
 def test_link_file_with_short_row_is_rejected():
     with pytest.raises(IoError):
         read_network_from(NODES, LINKS + "2,1,105\n")
+
+
+@pytest.mark.parametrize("bad", ["-1.0", "nan", "inf", "-inf"])
+def test_demand_period_value_must_be_finite_and_non_negative(bad):
+    with pytest.raises(IoError, match="period value"):
+        read_demand_from(f"Orig,Dest,VehType,Duration,Number,T0,T1\n100,105,1,60,20,1.0,{bad}\n")
+
+
+def test_readers_skip_a_byte_order_mark(tmp_path):
+    from exactfifo.io_csv import read_demand, read_network
+
+    vehs = tmp_path / "vehs.csv"
+    vehs.write_text("Orig,Dest,VehType,Duration,Number,T0\n100,105,1,60,2,2.0\n", encoding="utf-8-sig")
+    assert read_demand(vehs).entries[0].per_period == [2.0]
+    nodes, links = tmp_path / "nodes.csv", tmp_path / "links.csv"
+    nodes.write_text(NODES, encoding="utf-8-sig")
+    links.write_text(LINKS, encoding="utf-8-sig")
+    assert len(read_network(nodes, links).links()) == len(read_network_from(NODES, LINKS).links())

@@ -89,3 +89,17 @@ def test_traffic_that_meets_nobody_lowers_the_link_score():
     for k, w in want.items():
         a = [(1, 1)] * k + [(1, 3), (1, 3), (1, 4), (1, 4), (1, 6)]
         assert abs(_score([a, [(2, 5)]]) - w) < 1e-9
+
+
+@pytest.mark.parametrize("dv", [0.0, -0.5, float("nan"), float("inf")])
+def test_spacing_must_be_positive_and_finite(dv):
+    cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
+    with pytest.raises(ValueError, match="dv"):
+        fifo_deviation(cc, dv, 30.0)
+
+
+@pytest.mark.parametrize("tick", [0.0, -30.0, float("nan"), float("inf")])
+def test_clock_tick_must_be_positive_and_finite(tick):
+    cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
+    with pytest.raises(ValueError, match="clock_tick_s"):
+        fifo_deviation(cc, 0.5, tick)

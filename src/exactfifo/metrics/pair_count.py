@@ -30,7 +30,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from exactfifo._numerics import dedup_by, rust_sum
+from exactfifo._numerics import dedup_by, left_fold_sum
 
 # Slack allowed on the curve shape before the input is refused. Exits leading
 # entries by about 2e-13 occur in sound engine output, so this sits far above
@@ -209,7 +209,7 @@ class OrderBounds:
 
     def _sum(self, attr: str) -> float:
         """Sum one per-pair quantity over route pairs in ascending order."""
-        return rust_sum(getattr(self.per_pair[k], attr) for k in sorted(self.per_pair))
+        return left_fold_sum(getattr(self.per_pair[k], attr) for k in sorted(self.per_pair))
 
     def _pair_mass(self) -> tuple[float, float]:
         return self._sum("comparable_veh2"), self._sum("incomparable_veh2")
@@ -379,6 +379,6 @@ def fifo_order_bounds(curves, routes) -> OrderBounds:
     ids = sorted(per_pair)
     return OrderBounds(
         per_pair=per_pair,
-        network_lower_veh2=rust_sum(per_pair[k].lower_veh2 for k in ids),
-        network_upper_veh2=rust_sum(per_pair[k].upper_veh2 for k in ids),
+        network_lower_veh2=left_fold_sum(per_pair[k].lower_veh2 for k in ids),
+        network_upper_veh2=left_fold_sum(per_pair[k].upper_veh2 for k in ids),
     )

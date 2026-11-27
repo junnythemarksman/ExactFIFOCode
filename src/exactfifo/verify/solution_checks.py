@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from exactfifo import _debug
-from exactfifo._numerics import rust_max, rust_min, rust_sum
+from exactfifo._numerics import nan_ignoring_max, nan_ignoring_min, left_fold_sum
 from exactfifo.curves import CommodityCurves
 from exactfifo.discretize import CellGraph, DiscretizeParams, courant_number
 from exactfifo.flow import receiving, sending
@@ -194,8 +194,8 @@ def flow_conservation(steps: list[StepState], graph: CellGraph, tol: float) -> C
     r = CheckResult("flow_conservation")
     for t, step in enumerate(steps):
         for junc in graph.junctions():
-            out_of_in = rust_sum(step.cells[c].outflow for c in junc.in_cells)
-            into_out = rust_sum(step.cells[c].inflow for c in junc.out_cells)
+            out_of_in = left_fold_sum(step.cells[c].outflow for c in junc.in_cells)
+            into_out = left_fold_sum(step.cells[c].inflow for c in junc.out_cells)
             if abs(out_of_in - into_out) > tol:
                 r.fail(
                     junc.in_cells[0],
@@ -220,7 +220,7 @@ def flow_maximal(steps: list[StepState], graph: CellGraph, tol: float) -> CheckR
     Time O(steps x cells).
     """
     r = CheckResult("flow_maximal")
-    slack = rust_max(tol, RECOMPUTE_TOL_FLOOR)
+    slack = nan_ignoring_max(tol, RECOMPUTE_TOL_FLOOR)
     for t in range(1, len(steps)):
         for c in range(len(steps[t].cells)):
             if len(graph.succ[c]) != 1 or graph.is_sink(c):
@@ -232,7 +232,7 @@ def flow_maximal(steps: list[StepState], graph: CellGraph, tol: float) -> CheckR
             occ_d_prev = steps[t - 1].cells[d].occupancy
             s = sending(occ_prev, graph.cells[c].q_max)
             rr = receiving(occ_d_prev, graph.cells[d].q_max, graph.cells[d].n_max)
-            expected = rust_min(s, rr)
+            expected = nan_ignoring_min(s, rr)
             got = steps[t].cells[c].outflow
             if abs(got - expected) > slack:
                 r.fail(
@@ -255,7 +255,7 @@ def merge_rule(steps: list[StepState], graph: CellGraph, tol: float) -> CheckRes
     ``max(tol, 1e-3)``. Time O(steps x cells).
     """
     r = CheckResult("merge_rule")
-    slack = rust_max(tol, RECOMPUTE_TOL_FLOOR)
+    slack = nan_ignoring_max(tol, RECOMPUTE_TOL_FLOOR)
     for t, step in enumerate(steps):
         for c in range(len(step.cells)):
             if not graph.is_merge(c):
@@ -306,7 +306,7 @@ def inflow_breakdown(
     Time O(links x steps).
     """
     r = CheckResult("inflow_breakdown")
-    slack = rust_max(tol, RECOMPUTE_TOL_FLOOR)
+    slack = nan_ignoring_max(tol, RECOMPUTE_TOL_FLOOR)
     for link in curves.links:
         head = graph.last_cell_of(link)
         if head is None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 
 
 @dataclass
@@ -34,4 +34,4 @@ class DemandProfile:
         ``-0.0`` for an empty profile. The sum runs pair by pair and period by
         period from left to right. Time O(total periods).
         """
-        return rust_sum(v for e in self.entries for v in e.per_period)
+        return left_fold_sum(v for e in self.entries for v in e.per_period)

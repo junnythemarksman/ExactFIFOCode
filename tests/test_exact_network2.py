@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import math
 
-from exactfifo._numerics import rust_sum
+from exactfifo._numerics import left_fold_sum
 from exactfifo.discretize import build_cell_graph
 from exactfifo.exact.engine import ExactFifoCtm, GrowthReport
 from exactfifo.exact.record import SplitCause
 from exactfifo.loader import CollectingSink, LoadParams
-from exactfifo.scenarios.test_network_2 import Cfg, build
-from exactfifo.scenarios.test_network_2 import expected as exp
+from exactfifo.scenarios.network_2 import Cfg, build
+from exactfifo.scenarios.network_2 import expected as exp
 
 EPS = 1e-9
 
@@ -120,7 +120,7 @@ def test_mass_is_conserved_every_step():
     sink = CollectingSink()
     summ = ExactFifoCtm().load(g, net, demand, routes, LoadParams(100), sink)
     sinks = [c for c in range(len(g.cells)) if g.is_sink(c)]
-    exited = sum(rust_sum(s.cells[c].outflow for c in sinks) for s in sink.steps)
+    exited = sum(left_fold_sum(s.cells[c].outflow for c in sinks) for s in sink.steps)
     assert abs(exited - summ.cumulative_exited) < 1e-6
-    inn = rust_sum(c.occupancy for c in sink.steps[-1].cells)
+    inn = left_fold_sum(c.occupancy for c in sink.steps[-1].cells)
     assert abs(inn + summ.cumulative_exited - summ.cumulative_injected) < 1e-6

@@ -24,7 +24,7 @@ from exactfifo.loader import CellState, CollectingSink, LoadParams, StepState
 from exactfifo.network import Link, Network, Node, NodeKind
 from exactfifo.proportional_ctm import ProportionalCtm
 from exactfifo.routing import routes_for_demand
-from exactfifo.scenarios import sioux_falls, test_network_1, test_network_2, test_network_3
+from exactfifo.scenarios import sioux_falls, network_1, network_2, network_3
 from exactfifo.verify.solution_checks import verify_solution
 from test_ctm import LINKS_2Y, NODES_2Y
 
@@ -147,12 +147,12 @@ def test_proportional_corridor_is_deterministic_and_passes():
 
 def scenario(name):
     if name == "test_network_1":
-        net, d = test_network_1.build()
+        net, d = network_1.build()
         return net, d, routes_for_demand(net, d)
     if name == "test_network_3":
-        net, d = test_network_3.build()
+        net, d = network_3.build()
         return net, d, routes_for_demand(net, d)
-    net, routes, d = test_network_2.build(test_network_2.Cfg.faithful(False))
+    net, routes, d = network_2.build(network_2.Cfg.faithful(False))
     return net, d, routes
 
 

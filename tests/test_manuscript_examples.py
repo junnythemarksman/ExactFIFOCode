@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from exactfifo._numerics import dedup_by, rust_sum
+from exactfifo._numerics import dedup_by, left_fold_sum
 
 EPS = 1e-12
 
@@ -23,7 +23,7 @@ def close(a: float, b: float) -> bool:
 
 def apply(rows: list[float], m: list[list[float]]) -> list[float]:
     """``[V Z] = [Y U] M`` for a dense match matrix given row by row."""
-    return [rust_sum(r * row[j] for r, row in zip(rows, m)) for j in range(len(m[0]))]
+    return [left_fold_sum(r * row[j] for r, row in zip(rows, m)) for j in range(len(m[0]))]
 
 
 def test_table_1_a_fifo_match_matrix():
@@ -31,7 +31,7 @@ def test_table_1_a_fifo_match_matrix():
     m = [[1.0, 0.0, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
     for got, want in zip(apply(rows, m), [5.0, 2.0, 2.0, 5.0]):
         assert close(got, want)
-    assert all(close(rust_sum(r), 1.0) for r in m)
+    assert all(close(left_fold_sum(r), 1.0) for r in m)
 
 
 def test_table_2_e_fifo_match_matrix():
@@ -42,7 +42,7 @@ def test_table_2_e_fifo_match_matrix():
     m[2][3] = m[3][4] = m[4][5] = m[5][6] = 1.0
     for got, want in zip(apply(rows, m), [3.0, 1.0, 3.0, 2.0, 5.0, 1.0, 6.0]):
         assert close(got, want)
-    assert all(close(rust_sum(r), 1.0) for r in m)
+    assert all(close(left_fold_sum(r), 1.0) for r in m)
     for j in range(7):
         assert sum(1 for r in m if r[j] != 0.0) == 1, "E-FIFO: one non-zero entry per column"
 
