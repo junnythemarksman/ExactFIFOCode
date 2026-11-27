@@ -88,3 +88,78 @@ class SolutionRecord:
     terminals: list[Terminal] = field(default_factory=list)
     links: list[int] = field(default_factory=list)
     per_link: dict[int, LinkIdSeq] = field(default_factory=dict)
+
+
+# Crossings at or below this mass are float noise and are not recorded.
+MIN_CROSSING_TOTAL = 1e-12
+
+
+class SolutionRecordBuilder:
+    """Collects a ``SolutionRecord`` while the exact engine runs.
+
+    A link's tail sequence records arrivals at its first cell and its head
+    sequence records departures from its last cell, in the order of the calls.
+    Every other event is appended to its list in call order. Time O(1) per
+    event, space O(components + edges).
+    """
+
+    def __init__(self, graph, links: list[int]) -> None:
+        """Index the first and last cell of every recorded link.
+
+        Domain: ``graph`` provides ``first_cell_of`` and ``last_cell_of``, which
+        return ``None`` for an unknown link. Such a link is recorded with empty
+        sequences. Time O(links).
+        """
+        self._first_of: dict[int, int] = {}
+        self._last_of: dict[int, int] = {}
+        per_link: dict[int, LinkIdSeq] = {}
+        for l in links:
+            fc = graph.first_cell_of(l)
+            if fc is not None:
+                self._first_of[fc] = l
+            lc = graph.last_cell_of(l)
+            if lc is not None:
+                self._last_of[lc] = l
+            per_link[l] = LinkIdSeq()
+        self._run = SolutionRecord(links=list(links), per_link=per_link)
+
+    def on_group_created(
+        self, id: int, tick: int, cell: int, cause: SplitCause, per_route: list[tuple[int, float]]
+    ) -> None:
+        self._run.groups.append(GroupRecord(id, tick, cell, cause, list(per_route)))
+
+    def on_split_edge(
+        self,
+        parent: int,
+        child: int,
+        phi: float,
+        parent_mass: float,
+        cause: SplitCause,
+        tick: int,
+        cell: int | None,
+        g: int | None,
+    ) -> None:
+        self._run.edges.append(SplitEdge(parent, child, phi, parent_mass, cause, tick, cell, g))
+
+    def on_terminal(self, id: int, tick: int, cause: SplitCause, mass: float) -> None:
+        self._run.terminals.append(Terminal(id, tick, cause, mass))
+
+    def on_arrival(self, id: int, cell: int, total: float) -> None:
+        """Record an arrival of ``total`` vehicles if ``cell`` starts a recorded link."""
+        if total <= MIN_CROSSING_TOTAL:
+            return
+        l = self._first_of.get(cell)
+        if l is not None:
+            self._run.per_link[l].tail.append((id, total))
+
+    def on_departure(self, id: int, cell: int, total: float) -> None:
+        """Record a departure of ``total`` vehicles if ``cell`` ends a recorded link."""
+        if total <= MIN_CROSSING_TOTAL:
+            return
+        l = self._last_of.get(cell)
+        if l is not None:
+            self._run.per_link[l].head.append((id, total))
+
+    def finish(self) -> SolutionRecord:
+        """Return the record collected so far. Time O(1)."""
+        return self._run

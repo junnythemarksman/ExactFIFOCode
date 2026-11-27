@@ -77,3 +77,21 @@ def record(doc: dict):
                                        [(i, _num(m)) for i, m in p["head"]])
                   for p in r["per_link"]},
     )
+
+
+def exact_chunks(name: str):
+    """The exact engine's chunk sequences for one network, from ``exact_chunks.json.gz``.
+
+    The file holds ``ExactFifoCtm.load_chunks`` output of the reference
+    implementation for test networks 1 and 3, keyed by network name.
+    """
+    from exactfifo.chunks import Chunk, ChunkCurves, RouteChunks
+
+    with gzip.open(GOLDEN_DIR / "exact_chunks.json.gz", "rt", encoding="utf-8") as fh:
+        d = json.load(fh)[name]
+    ser = lambda xs: [Chunk(_num(c["total"]), [(r, _num(m)) for r, m in c["per_route"]]) for c in xs]  # noqa: E731
+    return d["num_steps"], ChunkCurves(
+        links=list(d["links"]),
+        n_routes=d["n_routes"],
+        per_link={p["link"]: RouteChunks(ser(p["tail"]), ser(p["head"])) for p in d["per_link"]},
+    )

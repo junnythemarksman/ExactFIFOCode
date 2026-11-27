@@ -11,7 +11,11 @@ from exactfifo.chunks import commodity_to_chunks
 from exactfifo.metrics.link_score import fifo_deviation
 from exactfifo.metrics.pair_count import fifo_order_bounds
 from exactfifo.metrics.slice_score import fifo_deviation_chunks
-from exactfifo.routing import Route
+from exactfifo.discretize import build_cell_graph
+from exactfifo.exact.engine import ExactFifoCtm
+from exactfifo.loader import CollectingSink, LoadParams
+from exactfifo.routing import Route, routes_for_demand
+from exactfifo.scenarios import test_network_3
 
 TOL_4DP = 5e-5
 TOL_PAIRS = 1e-3
@@ -91,10 +95,15 @@ def test_network_3_link_1_slice_score_on_proportional_steps(net3):
 
 
 def test_network_3_link_1_slice_score_on_exact_engine_chunks():
-    pytest.skip(
-        "needs ChunkCurves from the exact engine, which is not ported yet; "
-        "the published value is 0 within 1e-9"
+    """The exact engine's own chunks of link 1 keep FIFO order, so the slice score is 0 within 1e-9."""
+    net, demand = test_network_3.build()
+    g = build_cell_graph(net)
+    routes = routes_for_demand(net, demand)
+    _, ch = ExactFifoCtm().load_chunks(
+        g, demand, routes, LoadParams(test_network_3.NUM_STEPS), test_network_3.LINKS, CollectingSink()
     )
+    tv = fifo_deviation_chunks(ch, DV).per_link[1].composition_tv
+    assert tv < 1e-9
 
 
 def test_network_2_metrics_run_and_bracket():
