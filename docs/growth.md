@@ -41,6 +41,8 @@ xychart-beta
     line [6, 14, 17, 21, 24, 28, 32, 38, 37, 33, 24, 19, 14, 9, 6, 1, 0, 0]
 ```
 
+🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 5 time steps.
+
 ### Test network 2
 
 ```mermaid
@@ -52,6 +54,8 @@ xychart-beta
     line [54, 142, 294, 375, 476, 652, 801, 980, 1152, 1347, 1473, 1700, 1880, 1992, 2106, 2298, 2474, 2643, 2755, 2920, 3104, 3288, 3396, 3614, 3802, 3899, 4069, 4281, 4320, 4531, 4747, 4841, 4995, 5265, 5306, 5549, 5697, 5758, 5992, 6247]
     line [24, 78, 114, 124, 130, 134, 140, 142, 145, 148, 154, 166, 167, 172, 176, 178, 181, 186, 188, 192, 196, 198, 202, 206, 208, 212, 216, 218, 222, 226, 228, 232, 236, 238, 242, 246, 248, 252, 256, 258]
 ```
+
+🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps.
 
 ### Test network 3
 
@@ -65,6 +69,8 @@ xychart-beta
     line [21, 21, 29, 36, 0, 0]
 ```
 
+🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps. The two lines are equal at every plotted step, so they are drawn as one line.
+
 ### Sioux Falls
 
 ```mermaid
@@ -76,6 +82,8 @@ xychart-beta
     line [5520, 12322, 19929, 26570, 30938, 34259, 29140, 18746, 7262, 981, 140, 12, 0, 0]
     line [579, 650, 668, 687, 729, 803, 638, 527, 377, 115, 23, 2, 0, 0]
 ```
+
+🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps.
 
 <!-- growth charts: end -->
 

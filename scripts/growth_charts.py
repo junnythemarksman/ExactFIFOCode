@@ -114,6 +114,27 @@ def chart(s: Series) -> str:
     ])
 
 
+def legend(s: Series) -> str:
+    """The legend written under each chart, because ``xychart-beta`` draws none.
+
+    The squares match the line colors of ``chart``. When the two sampled lines
+    are equal they are drawn as one line, and the legend says so.
+    """
+    last = _last_step(s)
+    _, exact = _sample(s.exact, s.stride, last)
+    _, afifo = _sample(s.afifo, s.stride, last)
+    text = (
+        "🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. "
+        "🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell "
+        "during one time step. "
+        "Each point is the number of traffic components in the whole network at the end "
+        f"of that time step, plotted every {s.stride} time steps."
+    )
+    if exact == afifo:
+        text += " The two lines are equal at every plotted step, so they are drawn as one line."
+    return text
+
+
 def table(series: list[Series]) -> str:
     rows = [
         "| Network | Time steps | E-FIFO-CTM peak (time step) | E-FIFO-CTM at the last step "
@@ -134,7 +155,7 @@ def build_section(series: list[Series]) -> str:
             raise ValueError(f"{s.title}: A-FIFO-CTM holds more components than E-FIFO-CTM at some step")
     parts = [BEGIN, "", table(series), ""]
     for s in series:
-        parts += [f"### {s.title}", "", chart(s), ""]
+        parts += [f"### {s.title}", "", chart(s), "", legend(s), ""]
     parts.append(END)
     return "\n".join(parts)
 
