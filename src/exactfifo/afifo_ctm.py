@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import bisect
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from exactfifo import _debug
@@ -99,6 +99,7 @@ class Level2StateReport:
     component, both 0.0 when there are no such samples. ``max_total_layers``
     is the largest network-wide count at a step end and ``merged_total`` the
     number of components removed by the merge over the run.
+    ``per_tick_total`` holds the network-wide count at the end of each step.
     """
 
     max_layers_per_cell: int = 0
@@ -107,6 +108,7 @@ class Level2StateReport:
     mean_layers_per_occupied_cell: float = 0.0
     max_total_layers: int = 0
     merged_total: int = 0
+    per_tick_total: list[int] = field(default_factory=list)
 
 
 class _Level2Recorder(FlowRecorder):
@@ -124,6 +126,7 @@ class _Level2Recorder(FlowRecorder):
         self.layer_sum = 0
         self.layer_samples = 0
         self.occupied_samples = 0
+        self.per_tick_total: list[int] = []
 
     def on_outflow(self, cell, route, amount) -> None:
         self.commodity.on_outflow(cell, route, amount)
@@ -178,6 +181,7 @@ class _Level2Recorder(FlowRecorder):
             if layers > 0:
                 self.occupied_samples += 1
         self.max_total_layers = max(self.max_total_layers, total)
+        self.per_tick_total.append(total)
         self.arrived.clear()
 
 
@@ -228,5 +232,6 @@ class AFifoCtm:
             mean_layers_per_occupied_cell=mean_over(rec.occupied_samples),
             max_total_layers=rec.max_total_layers,
             merged_total=rec.merged,
+            per_tick_total=rec.per_tick_total,
         )
         return summary, builder.finish(), report

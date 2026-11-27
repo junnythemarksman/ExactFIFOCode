@@ -81,6 +81,151 @@ flowchart TB
     class CUR,VER,MET read
 ```
 
+## Module schematic
+
+The schematic below draws every module of the package and the two scripts. A solid arrow points from a module to what it imports. An arrow that ends on a group means the module imports at least one module of that group, and an arrow inside a group joins two single modules. The solid arrows were drawn from the import statements and cover every import, and `tests/test_schematic.py` fails when the two disagree. A dashed arrow shows data that one part writes and another reads without importing it. The helpers `_debug.py` and `_numerics.py` are left out because every module uses them. The README shows the same program group by group.
+
+```mermaid
+flowchart TB
+    subgraph Scripts["Scripts"]
+        FETCH["scripts/fetch_sioux_falls.py"]
+        GROW["scripts/growth_charts.py"]
+    end
+    subgraph Entry["Command-line tool"]
+        MAIN["__main__.py"]
+        CLI["cli.py"]
+    end
+    subgraph Inputs["Test networks and input files"]
+        SC123["scenarios/network_1.py, network_2.py, network_3.py"]
+        SCSF["scenarios/sioux_falls.py"]
+        IO["io_csv.py"]
+        DATA[("scenarios/data/sioux_falls, not tracked")]
+    end
+    subgraph Prep["Network preparation"]
+        NET["network.py"]
+        DEM["demand.py"]
+        DISC["discretize.py"]
+        ROUTE["routing.py"]
+        PATHS["paths.py"]
+        TURN["turning.py"]
+    end
+    subgraph Physics["Cell and node physics"]
+        FLOW["flow.py"]
+        NODE["node_model.py"]
+    end
+    subgraph Variants["Model variants"]
+        AGG["aggregate_ctm.py"]
+        PROP["proportional_ctm.py"]
+        AF["afifo_ctm.py"]
+        subgraph Exact["exact/, the E-FIFO-CTM engine"]
+            ENG["engine.py"]
+            REL["release.py"]
+            DIV["diverge.py"]
+            MRG["merge.py"]
+            GEN["general.py"]
+            COMP["components.py"]
+        end
+    end
+    subgraph Records["Run outputs"]
+        LOAD["loader.py, per-step cell records"]
+        CURV["curves.py, per-route curves"]
+        CHK["chunks.py, chunk sequences"]
+        REC["exact/record.py, solution record"]
+    end
+    subgraph Checks["Checks"]
+        SOLC["verify/solution_checks.py"]
+        RECC["verify/record_checks.py"]
+    end
+    subgraph Metrics["Metrics"]
+        PAIR["metrics/pair_count.py"]
+        LINKS["metrics/link_score.py"]
+        SLICE["metrics/slice_score.py"]
+    end
+
+    MAIN --> CLI
+    AF --> Records
+    AF --> Prep
+    AF --> Exact
+    AGG --> Prep
+    AGG --> Physics
+    AGG --> Records
+    CLI --> Variants
+    CLI --> Records
+    CLI --> Prep
+    CLI --> Exact
+    CLI --> Metrics
+    CLI --> Inputs
+    CLI --> Checks
+    CURV --> Prep
+    CURV --> LOAD
+    DISC --> NET
+    DIV --> Prep
+    DIV --> COMP
+    DIV --> Physics
+    ENG --> Records
+    ENG --> Prep
+    ENG --> COMP
+    ENG --> DIV
+    ENG --> GEN
+    ENG --> MRG
+    ENG --> REL
+    ENG --> Physics
+    GEN --> Prep
+    GEN --> COMP
+    GEN --> DIV
+    GEN --> MRG
+    GEN --> Physics
+    MRG --> COMP
+    REL --> COMP
+    IO --> Prep
+    SLICE --> LINKS
+    PATHS --> DISC
+    PATHS --> ROUTE
+    PROP --> AGG
+    PROP --> Records
+    PROP --> Prep
+    PROP --> Physics
+    ROUTE --> DEM
+    ROUTE --> NET
+    SC123 --> Prep
+    SCSF --> Prep
+    SCSF --> IO
+    TURN --> DEM
+    TURN --> DISC
+    TURN --> NET
+    TURN --> ROUTE
+    RECC --> Records
+    RECC --> SOLC
+    SOLC --> Records
+    SOLC --> Prep
+    SOLC --> Physics
+    GROW --> Variants
+    GROW --> Prep
+    GROW --> Exact
+    GROW --> Records
+    GROW --> Inputs
+    FETCH -.->|"writes"| DATA
+    DATA -.->|"read by"| SCSF
+    CURV -.->|"read by"| PAIR
+    CURV -.->|"read by"| LINKS
+    CHK -.->|"read by"| SLICE
+
+    classDef script fill:#fefce8,stroke:#ca8a04,stroke-width:2px,color:#1e293b
+    classDef entry fill:#f8fafc,stroke:#475569,stroke-width:2px,color:#1e293b
+    classDef input fill:#f0f9ff,stroke:#0891b2,stroke-width:2px,color:#1e293b
+    classDef prep fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e293b
+    classDef run fill:#faf5ff,stroke:#7c3aed,stroke-width:2px,color:#1e293b
+    classDef out fill:#fdf2f8,stroke:#db2777,stroke-width:2px,color:#1e293b
+    classDef check fill:#f0fdf4,stroke:#059669,stroke-width:2px,color:#1e293b
+    class FETCH,GROW script
+    class MAIN,CLI entry
+    class SC123,SCSF,IO,DATA input
+    class NET,DEM,DISC,ROUTE,PATHS,TURN,FLOW,NODE prep
+    class AGG,PROP,AF,ENG,REL,DIV,MRG,GEN,COMP run
+    class LOAD,CURV,CHK,REC out
+    class SOLC,RECC,PAIR,LINKS,SLICE check
+```
+
 ## Identifiers and units
 
 Node and link ids are `int` values read from the network files. Cell ids are 0-based `int` indices into `CellGraph.cells`. Vehicle amounts are `float` values, and fractional vehicles are expected because the model is a fluid model. Link attributes keep the units of the input files. Free speed is in km/h, length in m, jam density in veh/km and capacity in veh/h. Cell quantities are in vehicles, and flows are in vehicles per clock tick.
@@ -151,6 +296,148 @@ $S$ is the sending flow, the most a cell can send in one tick. $R$ is the receiv
 | `CommodityCurves` | `curves` | It holds `up[(link, route)][t]` and `down[(link, route)][t]`, the cumulative counts that entered and left a link by the end of step `t`, and their totals per link. |
 | `ChunkCurves` | `chunks` | It holds for each link the `tail` chunks that entered it and the `head` chunks that left it, in FIFO order, each with a total and per-route amounts. |
 | `SolutionRecord` | `exact.record` | It holds every component at creation, every split edge, every end of a component and the order of components at both ends of each recorded link. |
+
+The class diagram below shows these types with their main fields, named as in the code. A solid arrow with a diamond means that one type holds a list or a map of the other. A dashed arrow means that one type refers to the other by its id. `TrafficComponent` and `Cohort` live only inside a run of the exact engine. The engine writes their history into the `SolutionRecord`.
+
+```mermaid
+classDiagram
+    direction LR
+    class Network {
+        nodes
+        links
+    }
+    class Link {
+        id int
+        start int
+        end int
+        length_m float
+        free_speed_kmh float
+        capacity_vph float
+        jam_density_vpk float
+        is_dummy bool
+    }
+    class CellGraph {
+        clock_tick_s float
+        cells list~Cell~
+        succ list
+        pred list
+        first_of_link dict
+        last_of_link dict
+    }
+    class Cell {
+        id int
+        link int
+        index_in_link int
+        n_max float
+        q_max float
+        is_dummy bool
+    }
+    class DemandProfile {
+        entries list~OdDemand~
+    }
+    class OdDemand {
+        origin int
+        dest int
+        per_period list~float~
+    }
+    class Route {
+        origin int
+        dest int
+        nodes list~int~
+        links list~int~
+    }
+    class StepState {
+        time int
+        cells list~CellState~
+    }
+    class CellState {
+        occupancy float
+        inflow float
+        outflow float
+    }
+    class CommodityCurves {
+        links list~int~
+        n_routes int
+        up dict
+        down dict
+        total_up dict
+        total_down dict
+    }
+    class ChunkCurves {
+        links list~int~
+        n_routes int
+        per_link dict
+    }
+    class RouteChunks {
+        tail list~Chunk~
+        head list~Chunk~
+    }
+    class Chunk {
+        total float
+        per_route list
+    }
+    class TrafficComponent {
+        id int
+        entry_start_s float
+        entry_end_s float
+        cohorts list~Cohort~
+    }
+    class Cohort {
+        route int
+        size float
+    }
+    class SolutionRecord {
+        groups list~GroupRecord~
+        edges list~SplitEdge~
+        terminals list~Terminal~
+        links list~int~
+        per_link dict
+    }
+    class GroupRecord {
+        id int
+        tick int
+        cell int
+        cause SplitCause
+        per_route list
+    }
+    class SplitEdge {
+        parent int
+        child int
+        phi float
+        parent_mass float
+        cause SplitCause
+        tick int
+        cell int or None
+        g int or None
+    }
+    class Terminal {
+        id int
+        tick int
+        cause SplitCause
+        mass float
+    }
+    class LinkIdSeq {
+        tail list
+        head list
+    }
+
+    Network "1" *-- "many" Link
+    CellGraph "1" *-- "many" Cell
+    Cell ..> Link : link id
+    DemandProfile "1" *-- "many" OdDemand
+    Route ..> Link : link ids
+    StepState "1" *-- "many" CellState
+    ChunkCurves "1" *-- "many" RouteChunks
+    RouteChunks "1" *-- "many" Chunk
+    TrafficComponent "1" *-- "many" Cohort
+    Cohort ..> Route : route index
+    SolutionRecord "1" *-- "many" GroupRecord
+    SolutionRecord "1" *-- "many" SplitEdge
+    SolutionRecord "1" *-- "many" Terminal
+    SolutionRecord "1" *-- "many" LinkIdSeq
+    SplitEdge ..> GroupRecord : parent and child ids
+    TrafficComponent ..> GroupRecord : recorded as
+```
 
 A loader never holds the whole history. It passes each `StepState` to a sink as soon as it is computed. `CollectingSink` keeps every step and is the sink the tests use.
 

@@ -422,3 +422,21 @@ def test_engine_record_is_deterministic(name):
     a = engine_run(name, "load_lineage")
     b = engine_run(name, "load_lineage")
     assert a == b
+
+
+def test_network_1_has_four_merge_components_with_two_parents():
+    """docs/verification.md states that four components on test network 1 have two parents,
+    one for each route, and that all of them come from merges."""
+    from collections import defaultdict
+
+    run = G.record(G.load("test_network_1"))
+    parents = defaultdict(list)
+    for e in run.edges:
+        parents[e.child].append(e)
+    multi = {c: es for c, es in parents.items() if len(es) > 1}
+    assert len(multi) == 4
+    by_id = {g.id: g for g in run.groups}
+    for child, edges in multi.items():
+        assert by_id[child].cause == SplitCause.MERGE
+        routes = [r for e in edges for r, _ in by_id[e.parent].per_route]
+        assert len(routes) == len(set(routes)), "each route comes from one parent"

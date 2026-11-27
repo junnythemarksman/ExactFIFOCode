@@ -202,6 +202,70 @@ flowchart TB
     class SOL,REC,MET check
 ```
 
+## Program schematic
+
+The schematic below shows the parts of the program and how they depend on each other. Each box is a group of modules, and its label lists them. A solid arrow points from a group to a group that it imports from. The solid arrows were drawn from the import statements of the code and cover every import between groups, and `tests/test_schematic.py` fails when the two disagree. A dashed arrow shows data that one part writes and another reads without importing it. The metrics import nothing else from the package, because they read only the curves and chunk sequences they are given. `docs/architecture.md` draws the same program module by module and adds a class diagram of the data types.
+
+```mermaid
+flowchart TB
+    Scripts["Scripts<br/>scripts/growth_charts.py<br/>scripts/fetch_sioux_falls.py"]
+    Entry["Command-line tool<br/>cli.py, __main__.py"]
+    Inputs["Test networks and input files<br/>scenarios/network_1.py to network_3.py<br/>scenarios/sioux_falls.py, io_csv.py"]
+    Data[("Sioux Falls data files, not tracked")]
+    Prep["Network preparation<br/>network.py, demand.py, discretize.py<br/>routing.py, paths.py, turning.py"]
+    Physics["Cell and node physics<br/>flow.py, node_model.py"]
+    Variants["Model variants<br/>aggregate_ctm.py, proportional_ctm.py<br/>afifo_ctm.py"]
+    Exact["E-FIFO-CTM engine, exact/<br/>engine.py, release.py, diverge.py<br/>merge.py, general.py, components.py"]
+    Records["Run outputs<br/>loader.py, curves.py, chunks.py<br/>exact/record.py"]
+    Checks["Checks<br/>verify/solution_checks.py<br/>verify/record_checks.py"]
+    Metrics["Metrics<br/>metrics/pair_count.py, link_score.py<br/>slice_score.py"]
+
+    Checks --> Physics
+    Checks --> Prep
+    Checks --> Records
+    Entry --> Checks
+    Entry --> Exact
+    Entry --> Inputs
+    Entry --> Metrics
+    Entry --> Prep
+    Entry --> Records
+    Entry --> Variants
+    Exact --> Physics
+    Exact --> Prep
+    Exact --> Records
+    Inputs --> Prep
+    Records --> Prep
+    Scripts --> Exact
+    Scripts --> Inputs
+    Scripts --> Prep
+    Scripts --> Records
+    Scripts --> Variants
+    Variants --> Exact
+    Variants --> Physics
+    Variants --> Prep
+    Variants --> Records
+    Scripts -.->|"fetch script writes"| Data
+    Data -.->|"read by"| Inputs
+    Records -.->|"curves and chunks read by"| Metrics
+
+    classDef script fill:#fefce8,stroke:#ca8a04,stroke-width:2px,color:#1e293b
+    classDef entry fill:#f8fafc,stroke:#475569,stroke-width:2px,color:#1e293b
+    classDef input fill:#f0f9ff,stroke:#0891b2,stroke-width:2px,color:#1e293b
+    classDef prep fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e293b
+    classDef run fill:#faf5ff,stroke:#7c3aed,stroke-width:2px,color:#1e293b
+    classDef out fill:#fdf2f8,stroke:#db2777,stroke-width:2px,color:#1e293b
+    classDef check fill:#f0fdf4,stroke:#059669,stroke-width:2px,color:#1e293b
+    class Scripts script
+    class Entry entry
+    class Inputs,Data input
+    class Prep,Physics prep
+    class Variants,Exact run
+    class Records out
+    class Checks,Metrics check
+```
+
+Every module also imports two small helpers that the schematic leaves out. `_debug.py` switches the debug checks and logging on, and `_numerics.py` holds the summing and rounding rules described in `docs/architecture.md`.
+
 ## One E-FIFO-CTM time step
 
 The exact engine in `src/exactfifo/exact/engine.py` runs the phases below in this order in every time step. Every phase reads the occupancies frozen at the start of the step. Pure diverges and general intersections release after the deliveries, but traffic that arrives in a step still cannot leave in it. Sending flows come from the occupancy at the start of the step, and a release takes from the front of the cell. Arrivals are placed at the back, so they cannot leave in the same step.
@@ -271,7 +335,7 @@ flowchart LR
     class PAIR,LINK,SLICE met
 ```
 
-The checks are described in `docs/verification.md` and the metrics in `docs/metrics.md`.
+The checks are described in `docs/verification.md`, which also draws the match matrix checks, and the metrics in `docs/metrics.md`. `docs/growth.md` plots how the number of traffic components grows on each test network.
 
 ## Package map
 
@@ -323,6 +387,8 @@ The folder `tests/golden` holds stored traces for test networks 1 and 3 and for 
 | `test_paper_parity.py` | Every number of the working paper that the package can compute is recomputed and compared with the pin of the scenario module and with the text the paper prints. |
 | `test_cli.py` | The command-line tool lists the networks, reproduces all pins with `--check`, verifies every network, returns the documented exit codes and runs as `python -m exactfifo`. |
 | `test_fetch_sioux_falls.py` | The fetch script parses a few synthetic TNTP lines and derives the three input files offline. It exits with code 1 and one line of text when a download fails. |
+| `test_growth_doc.py` | The growth charts and table in `docs/growth.md` equal fresh runs of the three small networks and the pinned Sioux Falls peak. |
+| `test_schematic.py` | The arrows of both program schematics equal the import statements of the code. |
 | `test_manuscript_examples.py` | The match matrices of Tables 1 and 2 and the merge example of Sections 3.3 and 3.4 of the working paper are recomputed from its equations. |
 | `test_exact_units.py` | Release, merge, diverge and the sharing at general intersections give the expected numbers on small cases, and the exact engine equals the aggregate CTM when all routes share one mix. |
 | `test_exact_network2.py`, `test_exact_sioux_falls.py` | The number of traffic components over time matches the reference runs on test network 2 and Sioux Falls. |
@@ -332,7 +398,7 @@ The folder `tests/golden` holds stored traces for test networks 1 and 3 and for 
 | `test_pair_count.py`, `test_link_score.py`, `test_slice_score.py`, `test_chunks.py` | The metrics agree with hand counts, with exhaustive enumeration of orders and with the paper's examples, and they refuse curves they cannot read. |
 | `test_network_core.py`, `test_node_model.py`, `test_ctm.py`, `test_sioux_falls.py` | The network, the CSV readers, the routing, the node model and the two CTM variants behave as their docstrings state. |
 
-The suite holds 419 tests, and 17 of them are marked slow because they run Sioux Falls for several hundred steps.
+The suite holds 430 tests, and 17 of them are marked slow because they run Sioux Falls for several hundred steps.
 
 ```bash
 # Fast tests only (deselects the 17 slow tests)
@@ -360,10 +426,11 @@ This package differs from them in two ways. It keeps the order of traffic compon
 
 ## Further documentation
 
-- `docs/architecture.md` describes the modules, the data types, the order of work in a run, the logging and the float rules.
+- `docs/architecture.md` describes the modules with a module schematic, the data types with a class diagram, the order of work in a run, the logging and the float rules.
 - `docs/exact_fifo.md` explains the exact FIFO calculation with worked numbers.
 - `docs/general_intersections.md` explains the rounds at a node with several entering and exiting links.
-- `docs/verification.md` describes the seven solution checks and the six record checks.
+- `docs/verification.md` describes the seven solution checks and the six record checks. It also maps each condition of the working paper's match matrix to the check that covers it.
+- `docs/growth.md` plots how many traffic components each test network holds over time under E-FIFO-CTM and A-FIFO-CTM.
 - `docs/metrics.md` defines the pair count, PVP, VPU, the coverage, the link score and the slice score.
 - `docs/reproducing_the_paper.md` maps each number of the working paper to a command and a test.
 

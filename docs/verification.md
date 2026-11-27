@@ -138,6 +138,91 @@ The condition is on the remaining mass and not on $\phi$, because the engine ret
 
 The engine records each link crossing twice, in the solution record and as chunk curves, through separate code. For every link in both recordings, the number of entries and of exits must agree, and the mass at each position must agree within $\max(\text{tol}, 10^{-9})$. This check guards the recording, not the algorithm. The failure's `cell` is the link id.
 
+## Match matrix checks
+
+The working paper describes how one cell passes its traffic from one time step to the next with a match matrix $M$ (its equation 14).
+
+$$
+[\,V\ \ Z\,] = [\,Y\ \ U\,]\, M
+$$
+
+The rows belong to the old components. $Y$ holds the components in the cell at the start of the step and $U$ the components that enter during it. The columns belong to the new components. $V$ holds the components that leave during the step and $Z$ the components in the cell at its end. An entry of $M$ is the fraction of a row's component that goes into a column's component. The working paper states the conditions below. The first four hold for every FIFO variant, and the others tell an E-FIFO-CTM matrix from an A-FIFO-CTM matrix. Its Tables 1 and 2 give one worked matrix of each kind.
+
+E-FIFO-CTM never stores $M$ as a matrix. It records the same information as split edges in the solution record, each with a fraction $\phi$, a cell and a match priority $g$. The record checks therefore test the conditions on those edges. The diagram shows which check or test covers each condition. A solid box is a check that tests the condition. A dashed box marks a condition that holds by construction or a check that tests only part of it.
+
+```mermaid
+flowchart LR
+    M["Match matrix of one cell and time step, which builds the new components V and Z from the old components Y and U"]
+
+    subgraph Every["Every FIFO variant"]
+        C1["Entries are not negative and each row sums to one, so no traffic is lost or created"]
+        C2["Traffic that enters in a step cannot leave in it, so the block from U to V is zero"]
+        C3["Non-zero entries form a staircase that only moves down or right, which is FIFO within a route"]
+        C4["The same matrix applies to every route, which is FIFO between routes"]
+    end
+
+    W["Worked match matrices of Tables 1 and 2"]
+
+    subgraph Efifo["E-FIFO-CTM only"]
+        E1["Every column has exactly one non-zero entry, so each new component comes from one old component"]
+        E2["At a merge every in-cell sends at a constant rate over the step, equation 15"]
+    end
+
+    subgraph Afifo["A-FIFO-CTM only"]
+        A1["One entering component per cell and step, with at most one split"]
+    end
+
+    subgraph Code["Where the code checks it"]
+        K1["tiling_conserved, record check"]
+        K1b["cell_flow_conservation, solution check"]
+        K2["Holds by construction with no separate check, because sending flows use the start-of-step occupancy and arrivals join the back of the queue"]
+        K3["order_preserved and phi_priority, record checks"]
+        K4["split_proportional, record check"]
+        K5["test_table_1_a_fifo_match_matrix and test_table_2_e_fifo_match_matrix"]
+        K6["forest_wellformed, record check, route by route only"]
+        K7["The merge builds its breakpoints from equation 15, recomputed by the Section 3.3 and 3.4 tests, and its debug check requires the exit intervals to tile the step"]
+        K8["Debug check of A-FIFO-CTM that keeps at most one arrival component per cell after its merge"]
+    end
+
+    M --> Every
+    M --> Efifo
+    M --> Afifo
+    M --> W
+    C1 --> K1
+    C1 --> K1b
+    C2 --> K2
+    C3 --> K3
+    C4 --> K4
+    W --> K5
+    E1 -.->|"weaker form"| K6
+    E1 --> K5
+    E2 --> K7
+    A1 --> K8
+
+    classDef mat fill:#f0f9ff,stroke:#0891b2,stroke-width:2px,color:#1e293b
+    classDef cond fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e293b
+    classDef efifo fill:#faf5ff,stroke:#7c3aed,stroke-width:2px,color:#1e293b
+    classDef afifo fill:#fefce8,stroke:#ca8a04,stroke-width:2px,color:#1e293b
+    classDef chk fill:#f0fdf4,stroke:#059669,stroke-width:2px,color:#1e293b
+    classDef nochk fill:#f8fafc,stroke:#475569,stroke-width:2px,stroke-dasharray:4 3,color:#1e293b
+    class M mat
+    class C1,C2,C3,C4,W cond
+    class E1,E2 efifo
+    class A1 afifo
+    class K1,K1b,K3,K4,K5,K8 chk
+    class K2,K6,K7 nochk
+```
+
+Each mapping in the diagram rests on what the check tests. The rest of this section explains each one.
+
+- `tiling_conserved` requires that the mass of a component at creation equals what it passed to its children plus what it held at its end. That is the row-sum condition for one component across all the steps it lives. `cell_flow_conservation` tests the same balance for the total of each cell in every variant.
+- `order_preserved` requires that components leave a link in the order they entered it. `phi_priority` requires that in each cell and step only the last released component, the one with the highest priority $g$, leaves in part. Together they give the staircase within each route.
+- `split_proportional` requires that a cut takes the same fraction $\phi$ of every route in a component. That is the condition that one matrix applies to every route.
+- `forest_wellformed` requires that each route of a new component comes from exactly one parent. That is a weaker, route-by-route form of the condition that each column holds one non-zero entry. A merge of E-FIFO-CTM can build one entering component from pieces of two in-cells, one piece for each route, as equation 15 forms entering flow components. On test network 1 four components are built this way. The full column condition is tested only on the matrix of Table 2.
+- The tests of Tables 1 and 2 multiply the old components by the paper's matrices and check that every row sums to one. For Table 2 they also check that every column holds exactly one non-zero entry.
+
+The condition on the block from $U$ to $V$ has no check of its own. Every phase of a time step reads the occupancy frozen at its start, and releases take from the front of each queue while arrivals join its back. An arrival therefore cannot leave in the step in which it arrives. The constant-rate condition at merges is how the merge computes its breakpoints, so it holds by construction. The debug check and the Section 3.3 and 3.4 tests guard that computation.
+
 ## Checks inside the models
 
 While `EXACTFIFO_DEBUG=1` is set, the models check their own invariants as they run. A failed check raises `AssertionError` at once.
