@@ -56,7 +56,8 @@ def build() -> tuple[Network, DemandProfile]:
     file differs from its pinned digest.
     """
     nodes, links, vehs = (_read_checked(n) for n in OUTPUT_SHA256)
-    return read_network_from(nodes, links), read_demand_from(vehs)
+    net = read_network_from(nodes, links)
+    return net, read_demand_from(vehs, net)
 
 
 class expected:
