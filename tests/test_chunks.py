@@ -75,3 +75,16 @@ def test_builder_one_cell_link_is_both_first_and_last():
     ch = b.finish()
     assert len(ch.per_link[11].tail) == 1 and len(ch.per_link[11].head) == 1
     assert ch.per_link[1].tail == [] and ch.per_link[1].head == []
+
+
+def test_adapter_carries_increases_below_the_threshold_forward():
+    # Each step adds 6e-13, below the 1e-12 threshold. The increases add up
+    # until they pass it, so no flow is dropped for good.
+    vals = [0.0, 6e-13, 1.2e-12, 1.8e-12, 2.4e-12]
+    cc = CommodityCurves(
+        links=[5], n_routes=1, up={(5, 0): vals}, down={(5, 0): vals},
+        total_up={5: vals}, total_down={5: vals},
+    )
+    rc = commodity_to_chunks(cc).per_link[5]
+    assert [c.total for c in rc.tail] == [1.2e-12, 2.4e-12 - 1.2e-12]
+    assert sum(c.total for c in rc.tail) == vals[-1]

@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from exactfifo._numerics import left_fold_sum
+from exactfifo._numerics import DUST, left_fold_sum
 
 # Chunks whose total flow is at or below this value are float noise and skipped.
-MIN_CHUNK_TOTAL = 1e-12
+MIN_CHUNK_TOTAL = DUST
 
 
 @dataclass
@@ -129,8 +129,10 @@ def _deltas_to_chunks(totals: list[float], per_route_curves: list[tuple[int, lis
     routes that have a curve, in ascending route order. The chunk of step
     ``t`` holds the increase of each curve since step ``t - 1``, where step
     ``-1`` counts as zero. A step is kept only when the total increase exceeds
-    ``MIN_CHUNK_TOTAL``. Every route with a curve appears in the chunk, also
-    with a zero increase. Time O(T * routes).
+    ``MIN_CHUNK_TOTAL``. A smaller increase is not dropped. The baseline stays
+    where it was, so the increase is carried into the chunk of the next step
+    that passes the threshold. Every route with a curve appears in the chunk,
+    also with a zero increase. Time O(T * routes).
     """
     chunks: list[Chunk] = []
     prev_total = 0.0
@@ -143,9 +145,9 @@ def _deltas_to_chunks(totals: list[float], per_route_curves: list[tuple[int, lis
             for i, curve in per_route_curves:
                 per_route.append((i, curve[t] - prev_route.get(i, 0.0)))
             chunks.append(Chunk(total=delta_total, per_route=per_route))
-        prev_total = cur_total
-        for i, curve in per_route_curves:
-            prev_route[i] = curve[t]
+            prev_total = cur_total
+            for i, curve in per_route_curves:
+                prev_route[i] = curve[t]
     return chunks
 
 
