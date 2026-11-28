@@ -25,7 +25,7 @@ from exactfifo.network import Link, Network, Node, NodeKind
 from exactfifo.proportional_ctm import ProportionalCtm
 from exactfifo.routing import routes_for_demand
 from exactfifo.scenarios import sioux_falls, network_1, network_2, network_3
-from exactfifo.verify.solution_checks import verify_solution
+from exactfifo.verify.solution_checks import cell_flow_conservation, verify_solution
 from test_ctm import LINKS_2Y, NODES_2Y
 
 TOL = 1e-6
@@ -204,12 +204,19 @@ def golden_inputs(name):
 
 
 def plant_occupancy_bounds(net, g, steps, curves):
-    # Lower every recorded occupancy of one dummy sink cell by 1 vehicle. The
-    # per-cell balance still holds and a sink's infinite jam occupancy gives it
+    # Lower every recorded occupancy of one dummy sink cell by 1 vehicle and
+    # let 1 more vehicle leave it in step 0, so the per-cell balance still
+    # holds from the empty start. When the sink is the last cell of a recorded
+    # link, that link's total exit curve is raised by the same vehicle, so the
+    # two recordings still agree. A sink's infinite jam occupancy gives it
     # infinite receiving flow, so only the sign of the occupancy is wrong.
     c = g.sink_cells[0]
+    steps[0].cells[c].outflow += 1.0
     for s in steps:
         s.cells[c].occupancy -= 1.0
+    for link in curves.links:
+        if g.last_cell_of(link) == c and link in curves.total_down:
+            curves.total_down[link] = [v + 1.0 for v in curves.total_down[link]]
     return net, g, steps, curves
 
 
@@ -327,6 +334,97 @@ def test_planted_defect_fails_only_its_check(name, check):
     net, g, steps, curves = PLANTS[check](net, g, copy.deepcopy(steps), curves)
     v = verify_solution(steps, g, net, DiscretizeParams(), curves, TOL)
     assert failed(v) == {check}, {c.name: c.failures[:2] for c in v.checks if not c.passed}
+
+
+# ---------------------------------------------------------------- non-finite values and step 0
+
+NAN = float("nan")
+
+
+def nan_occupancy(net, g, steps, curves):
+    steps[len(steps) // 2].cells[g.sink_cells[0]].occupancy = NAN
+    return net, g, steps, curves
+
+
+def nan_junction_inflow(net, g, steps, curves):
+    steps[len(steps) // 2].cells[g.junctions()[0].out_cells[0]].inflow = NAN
+    return net, g, steps, curves
+
+
+def nan_series_outflow(net, g, steps, curves):
+    c = next(
+        c for c in range(len(g.cells))
+        if len(g.succ[c]) == 1 and not g.is_sink(c) and len(g.pred[g.succ[c][0]]) == 1
+    )
+    steps[len(steps) // 2].cells[c].outflow = NAN
+    return net, g, steps, curves
+
+
+def nan_merge_inflow(net, g, steps, curves):
+    c = next(c for c in range(len(g.cells)) if g.is_merge(c))
+    steps[len(steps) // 2].cells[c].inflow = NAN
+    return net, g, steps, curves
+
+
+def nan_free_speed(net, g, steps, curves):
+    bad = copy.copy(net)
+    links = list(net.links())
+    i = next(i for i, l in enumerate(links) if not l.is_dummy)
+    links[i] = dataclasses.replace(links[i], free_speed_kmh=NAN)
+    bad._links = links
+    return bad, g, steps, curves
+
+
+def nan_exit_curve(net, g, steps, curves):
+    curves = copy.deepcopy(curves)
+    tot = curves.total_down[curves.links[0]]
+    tot[len(tot) // 2] = NAN
+    return net, g, steps, curves
+
+
+NAN_PLANTS = [
+    ("occupancy_bounds", nan_occupancy),
+    ("cell_flow_conservation", nan_occupancy),
+    ("flow_conservation", nan_junction_inflow),
+    ("flow_maximal", nan_series_outflow),
+    ("merge_rule", nan_merge_inflow),
+    ("cfl", nan_free_speed),
+    ("inflow_breakdown", nan_exit_curve),
+]
+
+
+@pytest.mark.parametrize("check,plant", NAN_PLANTS, ids=[f"{c}-{p.__name__}" for c, p in NAN_PLANTS])
+def test_nan_fails_the_check_that_reads_it(check, plant):
+    net, g, steps, curves = golden_inputs("test_network_1")
+    net, g, steps, curves = plant(net, g, copy.deepcopy(steps), curves)
+    v = verify_solution(steps, g, net, DiscretizeParams(), curves, TOL)
+    assert not v.check(check).passed
+
+
+def test_infinite_occupancy_fails_on_a_cell_without_jam_occupancy():
+    net, g, steps, curves = golden_inputs("test_network_1")
+    c = g.sink_cells[0]
+    assert g.cells[c].n_max == float("inf")
+    steps = copy.deepcopy(steps)
+    steps[3].cells[c].occupancy = float("inf")
+    assert not verify_solution(steps, g, net, DiscretizeParams(), None, TOL).check("occupancy_bounds").passed
+
+
+def test_step_0_is_balanced_against_an_empty_network():
+    steps = [StepState(0, [CellState(1.0, 0.0, 0.0)]), StepState(1, [CellState(1.0, 0.0, 0.0)])]
+    r = cell_flow_conservation(steps, TOL)
+    assert not r.passed and [(f.cell, f.tick) for f in r.failures] == [(0, 0)]
+
+
+def test_step_0_exit_curve_is_compared_with_step_0_outflow():
+    # Raising the whole exit curve by 1 vehicle keeps every step-to-step
+    # increase, so only the comparison of step 0 with an empty start finds it.
+    net, g, steps, curves = golden_inputs("test_network_1")
+    curves = copy.deepcopy(curves)
+    link = curves.links[0]
+    curves.total_down[link] = [v + 1.0 for v in curves.total_down[link]]
+    r = verify_solution(steps, g, net, DiscretizeParams(), curves, TOL).check("inflow_breakdown")
+    assert not r.passed and [f.tick for f in r.failures] == [0]
 
 
 # ---------------------------------------------------------------- 2Y and Sioux Falls
