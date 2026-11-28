@@ -164,3 +164,62 @@ def test_oriented_partition_finitizes_connector_priority():
     part = oriented_partition([{0: 10.0}, {0: 10.0}], {0: 10.0}, [inf, 10.0], {0: 10.0})
     merge = node_flows([10.0, 10.0], [[1.0], [1.0]], [10.0], effective_priorities([inf, 10.0], 10.0))
     assert [row[0] for row in part] == [merge[0][0], merge[1][0]] == [5.0, 5.0]
+
+
+# Finding 4. The merge keeps every part and moves dust instead of emitting it.
+
+
+def test_merge_keeps_part_narrower_than_breakpoint_tolerance():
+    from exactfifo.exact.merge import merge_breakpoint_split
+
+    a = [TrafficComponent(1, 0.0, 15.0, [Cohort(0, 5.0)]),
+         TrafficComponent(2, 15.0, 15.0 + 5e-10, [Cohort(0, 1.0)]),
+         TrafficComponent(3, 15.0 + 5e-10, 30.0, [Cohort(0, 5.0)])]
+    out = merge_breakpoint_split([a], 30.0)
+    assert abs(left_fold_sum(g.size() for g in out) - 11.0) < 1e-9
+    assert [g.size() for g in out][1] == 1.0  # the narrow part keeps its place in time order
+
+
+def test_merge_moves_dust_cohorts_to_the_parts_main_window():
+    from exactfifo.exact.merge import merge_breakpoint_split
+
+    a = [TrafficComponent(1, 0.0, 30.0 - 1e-8, [Cohort(0, 10.0)]),
+         TrafficComponent(2, 30.0 - 1e-8, 30.0, [Cohort(0, 1e-9)])]
+    b = [TrafficComponent(3, 0.0, 30.0, [Cohort(1, 1e-6)])]
+    out = merge_breakpoint_split([a, b], 30.0)
+    assert all(c.size > DUST for g in out for c in g.cohorts)
+    total = left_fold_sum(g.size() for g in out)
+    assert abs(total - (10.0 + 1e-9 + 1e-6)) < 1e-15
+
+
+# Finding 5. Results do not depend on the length of the clock tick.
+
+
+def test_network_2_results_do_not_depend_on_clock_tick():
+    from exactfifo import _debug
+    from exactfifo.discretize import build_cell_graph
+    from exactfifo.exact.engine import ExactFifoCtm, FlowRecorder
+    from exactfifo.loader import CollectingSink, LoadParams
+    from exactfifo.scenarios.network_2 import Cfg, build
+
+    net, routes, demand = build(Cfg.faithful(False))
+
+    def run(tick):
+        g = build_cell_graph(net)
+        g.clock_tick_s = tick
+        sink = CollectingSink()
+        summ = ExactFifoCtm().run(g, demand, routes, LoadParams(200), sink, FlowRecorder())
+        return sink.steps, summ
+
+    was = _debug.DEBUG
+    _debug.set_debug(True)  # turns on the per-step and per-merge mass checks
+    try:
+        ref, ref_summ = run(30.0)
+        for tick in (1e-6, 1e4):
+            steps, summ = run(tick)
+            assert abs(summ.cumulative_exited - ref_summ.cumulative_exited) < 1e-9
+            for sa, sb in zip(ref, steps):
+                for a, b in zip(sa.cells, sb.cells):
+                    assert abs(a.occupancy - b.occupancy) < 1e-9 and abs(a.outflow - b.outflow) < 1e-9
+    finally:
+        _debug.set_debug(was)

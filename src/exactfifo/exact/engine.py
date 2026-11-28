@@ -455,8 +455,9 @@ class ExactFifoCtm:
         """The step loop shared by every ``load_*`` method.
 
         Every route must have a non-empty cell path. The within-step stamps are
-        all proportional to ``graph.clock_tick_s``, so the results do not depend
-        on its value. Time per step O(components moved * routes) plus the
+        all proportional to ``graph.clock_tick_s``, and the merge compares them
+        with tolerances that are fractions of it, so the results do not depend
+        on its value beyond float rounding. Time per step O(components moved * routes) plus the
         junction work. Space O(live components * routes).
         """
         n_cells = len(graph.cells)
