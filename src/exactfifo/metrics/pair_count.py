@@ -71,16 +71,19 @@ def shared_segments(r1, r2) -> list[tuple[int, int]]:
 
 
 def _tick_of(cum: list[float], v: float) -> int:
-    """Return the first step whose cumulative count reaches ``v``, at least 1.
+    """Return the first step whose cumulative count reaches ``v``.
 
-    Domain: ``cum`` non-decreasing and ``v > 0``. A count that never reaches
-    ``v`` gives the last step, which reads traffic still inside the segment as
-    leaving in the last step. Time O(T).
+    Index ``k`` of a curve is the count at the end of step ``k``, and the
+    engines record flow in step 0, so a count reached at index 0 is reached in
+    step 0, its own step, and is not folded into step 1. Domain: ``cum``
+    non-decreasing and ``v > 0``. A count that never reaches ``v`` gives the
+    last step, which reads traffic still inside the segment as leaving in the
+    last step. Time O(T).
     """
     for k, c in enumerate(cum):
         if c >= v - 1e-12:
-            return max(k, 1)
-    return max(len(cum) - 1, 1)
+            return k
+    return len(cum) - 1
 
 
 def _tick_buckets(cum_in: list[float], cum_out: list[float]) -> list[tuple[tuple[int, int], float]]:
@@ -129,14 +132,13 @@ class _Parts:
     incomparable: float = 0.0
 
 
-def _pair_parts(r_in, r_out, s_in, s_out) -> _Parts:
+def _pair_parts(br, bs) -> _Parts:
     """Split the pair mass of two routes on one segment into its three parts.
 
     Every pair of buckets contributes the product of its masses to one part.
+    ``br`` and ``bs`` are the two routes' buckets from ``_tick_buckets``.
     Time O(B_r * B_s).
     """
-    br = _tick_buckets(r_in, r_out)
-    bs = _tick_buckets(s_in, s_out)
     p = _Parts()
     for (er, xr), mr in br:
         for (es, xs), ms in bs:
@@ -288,6 +290,9 @@ def _validate(curves) -> None:
     shape checks allow ``SHAPE_TOL`` of slack. Raises ``ValueError``.
     Time O(total curve length).
     """
+    for link, route in curves.down:
+        if (link, route) not in curves.up:
+            raise ValueError(f"link {link} route {route} has an exit curve and no entry curve")
     length_of: dict[int, int] = {}
     for (link, route), up in curves.up.items():
         down = curves.down.get((link, route))
@@ -319,6 +324,25 @@ def _validate(curves) -> None:
             raise ValueError(f"link {link} route {route}: volume leaves before it enters")
 
 
+def _check_segment(route: int, a_in: int, a_out: int, up: list[float], down: list[float]) -> None:
+    """Refuse a segment whose exit curve does not fit its entry curve.
+
+    ``_validate`` compares the two curves of one link. A segment of several
+    links reads its entry at the first link and its exit at the last, so the
+    two must also cover one tick horizon, and no more may leave the segment by
+    any step than entered it, within ``SHAPE_TOL``. Raises ``ValueError``.
+    Time O(T).
+    """
+    if len(up) != len(down):
+        raise ValueError(
+            f"route {route} segment {a_in}..{a_out}: entry and exit curves cover different numbers of ticks"
+        )
+    if not all(o <= i + SHAPE_TOL for i, o in zip(up, down)):
+        raise ValueError(
+            f"route {route} segment {a_in}..{a_out}: more volume leaves the segment than entered it"
+        )
+
+
 def fifo_order_bounds(curves, routes) -> OrderBounds:
     """Compute the pair count Q and the upper bound Q + tau over a network.
 
@@ -330,10 +354,11 @@ def fifo_order_bounds(curves, routes) -> OrderBounds:
     Domain: ``curves`` is a ``CommodityCurves`` with per-route curves and
     ``routes`` is the route list the curves were recorded for. Codomain: Q and
     Q + tau in [0, sum of N_r * N_s], with Q <= Q + tau. Guards: invalid curves
-    raise ``ValueError`` (see ``_validate``), and curves that carry only link
-    totals raise ``ValueError``, since a zero from them would read as a clean
-    run. Time O(pairs * segments * B^2) plus O(routes^2 * links) to find the
-    pairs.
+    raise ``ValueError`` (see ``_validate`` and ``_check_segment``), and curves
+    that carry only link totals raise ``ValueError``, since a zero from them
+    would read as a clean run. Time O(pairs * segments * B^2) for the bucket
+    products, plus O(T^2) once per route and segment for its buckets, plus
+    O(routes^2 * links) to find the pairs.
     """
     _validate(curves)
     if not curves.up and curves.total_up:
@@ -355,6 +380,19 @@ def fifo_order_bounds(curves, routes) -> OrderBounds:
             for y in range(x + 1, len(here)):
                 pairs.add((min(here[x], here[y]), max(here[x], here[y])))
 
+    # Buckets of one route on one segment, keyed by (route, first link, last
+    # link). A route meets many partners on the same segment, and its buckets
+    # depend only on its own curves, so each is built once.
+    buckets: dict[tuple[int, int, int], list[tuple[tuple[int, int], float]]] = {}
+
+    def segment_buckets(r: int, a_in: int, a_out: int, up, down):
+        key = (r, a_in, a_out)
+        got = buckets.get(key)
+        if got is None:
+            _check_segment(r, a_in, a_out, up, down)
+            got = buckets[key] = _tick_buckets(up, down)
+        return got
+
     per_pair: dict[tuple[int, int], PairBounds] = {}
     for r1, r2 in sorted(pairs):
         lo = hi = comp = incomp = 0.0
@@ -367,7 +405,9 @@ def fifo_order_bounds(curves, routes) -> OrderBounds:
             if u1 is None or d1 is None or u2 is None or d2 is None:
                 continue
             any_seg = True
-            p = _pair_parts(u1, d1, u2, d2)
+            p = _pair_parts(
+                segment_buckets(r1, a_in, a_out, u1, d1), segment_buckets(r2, a_in, a_out, u2, d2)
+            )
             lo += p.discordant
             hi += p.discordant + p.incomparable
             comp += p.concordant + p.discordant
