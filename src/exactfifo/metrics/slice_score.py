@@ -35,23 +35,36 @@ def _prefix(chunks) -> list[float]:
     return p
 
 
-def _share_at(chunks, prefix: list[float], v: float, n_routes: int) -> list[float]:
-    """Return the route shares of the chunk that holds cumulative count ``v``.
+def _chunk_at(prefix: list[float], v: float, start: int) -> tuple[int, int]:
+    """Return the index of the chunk that holds cumulative count ``v``, and the next cursor.
 
     The chunk is the first k with prefix[k] < v <= prefix[k + 1] + 1e-9, or
-    the last chunk when ``v`` lies past the end through rounding. Each route's
-    share is its amount over the chunk total. A route listed twice in one
-    chunk takes its last amount, and routes at or above ``n_routes`` are
-    ignored. Domain: ``chunks`` non-empty and ``v > 0``. Codomain: a list of
-    ``n_routes`` shares, all 0 when the chunk total is not positive.
-    Time O(len(chunks) + n_routes).
+    the last chunk when ``v`` lies past the end through rounding. The prefix
+    sums never decrease, so the indices with prefix[k] < v form a run at the
+    front and the indices with v <= prefix[k + 1] + 1e-9 form a run at the
+    back. The first index of the back run is therefore the answer whenever
+    its prefix is below ``v``. That index only grows as ``v`` grows, so a
+    caller that asks for nondecreasing counts passes the returned cursor back
+    as ``start`` and walks the chunks once in total. Domain: ``prefix`` from
+    ``_prefix`` of at least one chunk with nonnegative totals, ``v > 0``, and
+    ``start`` the cursor returned for a count at most ``v`` (0 at first).
+    Time amortized O(1) per call over a nondecreasing sequence of counts.
     """
-    k = len(chunks) - 1
-    for i in range(len(chunks)):
-        if prefix[i] < v and v <= prefix[i + 1] + 1e-9:
-            k = i
-            break
-    chunk = chunks[k]
+    n = len(prefix) - 1
+    m = start
+    while m < n and not (v <= prefix[m + 1] + 1e-9):
+        m += 1
+    k = m if m < n and prefix[m] < v else n - 1
+    return k, m
+
+
+def _shares(chunk, n_routes: int) -> list[float]:
+    """Return each route's share of ``chunk``.
+
+    A route listed twice takes its last amount, and routes at or above
+    ``n_routes`` are ignored. Codomain: a list of ``n_routes`` shares, all 0
+    when the chunk total is not positive. Time O(n_routes + routes in chunk).
+    """
     shares = [0.0] * n_routes
     if chunk.total > 0.0:
         for r, amount in chunk.per_route:
@@ -69,11 +82,13 @@ def fifo_deviation_chunks(curves, dv: float) -> FifoDeviation:
 
     for k = 1, 2, ... while k dv <= g_a + 1e-9, where s_in_r(v) and
     s_out_r(v) are route r's shares in the entry and exit chunks that hold
-    count v. Domain: ``dv > 0`` and finite, otherwise ``ValueError``, and
-    ``curves`` is a ``ChunkCurves``. Links
-    with no chunk record, with g_a <= 0 or with no entry chunks are skipped.
-    Codomain: scores in [0, 1], with ``max_tt_spread_s`` always 0.
-    Time O(links * (g_a / dv) * (chunks per link + n_routes)).
+    count v. Domain: ``dv > 0`` and finite, and every chunk total finite and
+    at least 0, otherwise ``ValueError``, and ``curves`` is a ``ChunkCurves``.
+    Links with no chunk record, with g_a <= 0 or with no entry chunks are
+    skipped. Codomain: scores in [0, 1], with ``max_tt_spread_s`` always 0.
+    The chunks that hold the sampled counts are found by one cursor per link
+    end that only moves forward. Time O(links * ((g_a / dv) * n_routes +
+    chunks per link)).
     """
     if not (dv > 0.0 and math.isfinite(dv)):
         raise ValueError(f"dv must be positive and finite, got {dv!r}")
@@ -82,6 +97,9 @@ def fifo_deviation_chunks(curves, dv: float) -> FifoDeviation:
         rc = curves.per_link.get(a)
         if rc is None:
             continue
+        for end, chunks in (("entry", rc.tail), ("exit", rc.head)):
+            if not all(math.isfinite(c.total) and c.total >= 0.0 for c in chunks):
+                raise ValueError(f"link {a}: an {end} chunk total is negative or not finite")
         g_a = left_fold_sum(c.total for c in rc.head)
         if g_a <= 0.0 or not rc.tail:
             continue
@@ -90,12 +108,15 @@ def fifo_deviation_chunks(curves, dv: float) -> FifoDeviation:
 
         tv_acc = 0.0
         k = 1
+        tail_cursor = head_cursor = 0
         while True:
             v = dv * float(k)
             if v > g_a + 1e-9:
                 break
-            share_tail = _share_at(rc.tail, tail_prefix, v, curves.n_routes)
-            share_head = _share_at(rc.head, head_prefix, v, curves.n_routes)
+            i_tail, tail_cursor = _chunk_at(tail_prefix, v, tail_cursor)
+            i_head, head_cursor = _chunk_at(head_prefix, v, head_cursor)
+            share_tail = _shares(rc.tail[i_tail], curves.n_routes)
+            share_head = _shares(rc.head[i_head], curves.n_routes)
             tv_v = left_fold_sum(abs(t - h) for t, h in zip(share_tail, share_head))
             tv_acc += 0.5 * tv_v * dv
             k += 1
