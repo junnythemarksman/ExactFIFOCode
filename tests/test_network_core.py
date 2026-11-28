@@ -281,8 +281,8 @@ def test_align_filtered_shape_handles_duplicate_od():
 def test_align_maps_unroutable_entry_to_none():
     net = route_net()
     demand = DemandProfile([OdDemand(105, 100, [3.0] * 4), OdDemand(100, 105, [5.0] * 4)])
-    routes = routes_for_demand(net, demand)
-    assert len(routes) == 1
+    # routes_for_demand now rejects the unroutable pair, so build the filtered list by hand.
+    routes = [shortest_route(net, 100, 105)]
     assert align_entries_to_routes(demand, routes) == [None, 0]
 
 

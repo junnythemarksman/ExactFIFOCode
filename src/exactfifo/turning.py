@@ -33,7 +33,8 @@ def compute(
     entries with that pair) to every turn it takes. Turn demands are then
     normalized per ``(junction, in_cell)``, so the fractions of an in-cell sum to
     1. An in-cell with zero total gets no fractions. Pairs with no positive
-    demand are skipped.
+    demand are skipped. A turn whose links are not both in the cell graph
+    raises ``ValueError``, as the reference implementation panics there.
 
     The normalizing total of an in-cell is summed in ascending out-cell order.
     The reference implementation sums it in hash-map order, which varies from
@@ -70,6 +71,11 @@ def compute(
                 continue
             in_cell = graph.last_cell_of(link_a)
             out_cell = graph.first_cell_of(link_b)
+            if in_cell is None or out_cell is None:
+                raise ValueError(
+                    f"route {route.origin}->{route.dest} turns from link {link_a} to link {link_b}, "
+                    "which are not both in the cell graph"
+                )
             key3 = (j_idx, in_cell, out_cell)
             turn_demand[key3] = turn_demand.get(key3, 0.0) + w
 

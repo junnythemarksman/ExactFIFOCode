@@ -70,7 +70,7 @@ def corridor_run():
     net, params, demand = corridor()
     g = build_cell_graph(net, params)
     sink = CollectingSink()
-    AggregateCtm().load(g, net, demand, [], LoadParams(30), sink)
+    AggregateCtm().load(g, net, demand, routes_for_demand(net, demand), LoadParams(30), sink)
     return net, params, g, sink
 
 

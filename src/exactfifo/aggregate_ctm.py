@@ -15,7 +15,8 @@ from exactfifo.flow import flow_1to1, receiving, sending
 from exactfifo.loader import CellState, LoadParams, LoadSummary, StepSink, StepState
 from exactfifo.network import Network
 from exactfifo.node_model import effective_priorities, node_flows
-from exactfifo.routing import Route
+from exactfifo.paths import cell_path
+from exactfifo.routing import Route, align_entries_to_routes
 from exactfifo import turning
 
 import math
@@ -49,19 +50,37 @@ def junction_priorities(graph: CellGraph, in_cells: list[int], out_cells: list[i
     return effective_priorities(in_q_max, feed_cap)
 
 
-def build_injection(graph: CellGraph, demand: DemandProfile, num_steps: int) -> list[list[float]]:
-    """``injected[cell][t]``: the demand entering an origin entry cell at step ``t``.
+def build_injection(
+    graph: CellGraph, demand: DemandProfile, routes: list[Route], num_steps: int
+) -> list[list[float]]:
+    """``injected[cell][t]``: the demand entering the first cell of its route at step ``t``.
 
-    Entries from the same origin add up in entry order. Cells that are not
-    entry cells get an empty list. Periods past ``num_steps`` are ignored and
-    missing periods count as 0. Time O(entries * num_steps).
+    Each entry is mapped to its route by ``align_entries_to_routes`` and enters
+    the first cell of that route, as in the proportional CTM. Entries that
+    share a first cell add up in entry order. Cells where no route starts get
+    an empty list. Periods past ``num_steps`` are ignored and missing periods
+    count as 0. An entry with positive demand and no route raises
+    ``ValueError``, since its vehicles would otherwise be dropped. Every route
+    is expanded by ``cell_path``, which rejects a route that does not end at a
+    sink cell.
+
+    Injection does not look at the ``n_max`` of the first cell. The demand
+    always enters in full, which can push the cell above its jam occupancy.
+    This matters only when an origin attaches straight to a real link, since
+    a dummy connector cell has infinite ``n_max``. All variants inject this
+    way, so the behavior is kept. Time O(entries * num_steps + route cells).
     """
+    first_cell = [cell_path(graph, r)[0] for r in routes]
+    entry_to_route = align_entries_to_routes(demand, routes)
     injected: list[list[float]] = [[] for _ in graph.cells]
-    for entry in demand.entries:
-        cell = graph.entry_cell_of(entry.origin)
-        if cell is None:
+    for entry, ri in zip(demand.entries, entry_to_route):
+        if ri is None:
+            if any(v > 0.0 for v in entry.per_period):
+                raise ValueError(
+                    f"demand {entry.origin}->{entry.dest} is positive but no route carries it"
+                )
             continue
-        row = injected[cell]
+        row = injected[first_cell[ri]]
         if not row:
             row.extend([0.0] * num_steps)
         pp = entry.per_period
@@ -93,7 +112,7 @@ class AggregateCtm:
         n_cells = len(graph.cells)
         _debug.perf_ctm.debug("aggregate_ctm_load: num_steps=%d", params.num_steps)
         tf = turning.compute(graph, network, routes, demand)
-        injected = build_injection(graph, demand, params.num_steps)
+        injected = build_injection(graph, demand, routes, params.num_steps)
         intra = [intra_link_successor(graph, c) for c in range(n_cells)]
         sinks = [c for c in range(n_cells) if not graph.succ[c] and graph.is_sink(c)]
         cells = graph.cells

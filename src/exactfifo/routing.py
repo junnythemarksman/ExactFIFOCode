@@ -112,16 +112,32 @@ def shortest_route(net: Network, origin: int, dest: int) -> Route | None:
 def routes_for_demand(net: Network, demand: DemandProfile) -> list[Route]:
     """One shortest route per demand entry with any positive period.
 
-    Unreachable pairs are skipped, so the result is a subsequence of the
-    entries in entry order. Time O(entries) shortest-path searches.
+    Entries with no positive period are skipped, so the result is a
+    subsequence of the entries in entry order. An entry with positive demand
+    raises ``ValueError`` when its origin or destination is not a node of the
+    network, when the origin equals the destination, or when the destination
+    cannot be reached. A link whose free speed is not positive and finite
+    costs ``inf`` and is never used, and that holds for a dummy link too.
+    The reference implementation skips such entries silently, which drops
+    vehicles that ``DemandProfile.total`` still counts. Time O(entries)
+    shortest-path searches.
     """
     out: list[Route] = []
     for e in demand.entries:
         if not any(d > 0.0 for d in e.per_period):
             continue
+        for role, node in (("origin", e.origin), ("destination", e.dest)):
+            if net.node(node) is None:
+                raise ValueError(f"demand {e.origin}->{e.dest} has unknown {role} node {node}")
+        if e.origin == e.dest:
+            raise ValueError(f"demand {e.origin}->{e.dest} has the same origin and destination")
         r = shortest_route(net, e.origin, e.dest)
-        if r is not None:
-            out.append(r)
+        if r is None:
+            raise ValueError(
+                f"demand {e.origin}->{e.dest} is positive but the destination cannot be reached "
+                "over links with positive finite free speed"
+            )
+        out.append(r)
     return out
 
 
