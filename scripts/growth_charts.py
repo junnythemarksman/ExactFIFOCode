@@ -4,7 +4,9 @@ The charts show how many traffic components each test network holds at the end
 of each time step under E-FIFO-CTM and A-FIFO-CTM. Every number in the charts
 and tables comes from the runs made by this script, never from a stored copy.
 The script replaces the text between the two marker lines of docs/growth.md.
-Sioux Falls is included when its data are present (see fetch_sioux_falls.py).
+Sioux Falls is run when its data are present (see fetch_sioux_falls.py). When
+they are absent, its table row and chart are copied unchanged from the current
+page, so a fresh clone can regenerate the other charts without deleting them.
 
 Run it from the repository root after ``pip install -e .``::
 
@@ -147,11 +149,36 @@ def splice(text: str, section: str) -> str:
     return head + section + rest.partition(END)[2]
 
 
+def carry_over(text: str, section: str, title: str) -> str:
+    """Copy the table row and the chart of ``title`` from the page ``text`` into ``section``.
+
+    The row goes after the last table row of ``section`` and the chart goes
+    before the end marker, which is where ``build_section`` puts the last
+    network. Raises ``ValueError`` when the page holds no row or no chart of
+    ``title``, so the script never writes a page that silently lost them.
+    """
+    old = text.partition(BEGIN)[2].partition(END)[0]
+    row = next((line for line in old.split("\n") if line.startswith(f"| {title} |")), None)
+    head = f"### {title}\n"
+    if row is None or head not in old:
+        raise ValueError(f"docs/growth.md holds no table row or chart of {title} to keep")
+    block = old[old.index(head):].split("\n### ", 1)[0].rstrip("\n")
+    lines = section.split("\n")
+    last_row = max(i for i, line in enumerate(lines) if line.startswith("|"))
+    lines.insert(last_row + 1, row)
+    end = lines.index(END)
+    lines[end:end] = [block, ""]
+    return "\n".join(lines)
+
+
 def main() -> int:
-    if not sioux_falls.available():
-        print("Sioux Falls data not found, so its chart is left out", file=sys.stderr)
-    section = build_section(collect(sioux_falls.available()))
-    DOC.write_text(splice(DOC.read_text(encoding="utf-8"), section), encoding="utf-8")
+    have_sioux_falls = sioux_falls.available()
+    text = DOC.read_text(encoding="utf-8")
+    section = build_section(collect(have_sioux_falls))
+    if not have_sioux_falls:
+        section = carry_over(text, section, "Sioux Falls")
+        print("Sioux Falls data not found, so its row and chart are kept from the current page", file=sys.stderr)
+    DOC.write_text(splice(text, section), encoding="utf-8")
     print(f"wrote {DOC.name}")
     return 0
 
