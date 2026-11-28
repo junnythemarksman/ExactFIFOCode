@@ -54,7 +54,7 @@ The tests in `tests/test_node_model.py` pin these cases.
 
 In the invariance case the first pass gives $a = 2 / (2 + 3) = 0.4$. The first in-link needs only 0.5, which is below $2 \times 0.4 = 0.8$, so it is frozen at 0.5. The second in-link then gets the remaining 1.5. Raising its demand from 2 to 3 does not change the result.
 
-A connector link (a dummy link) has infinite capacity. At a pure merge of the exact engine, `effective_priorities` gives it a finite priority equal to the capacity of the merge cell, or 1e6 when that capacity is not finite and positive. There `node_flows` decides the outflow of every in-cell, with all turning fractions equal to 1. The aggregate and proportional CTMs also give connectors a finite priority at every junction. At general intersections `node_flows` shares capacity too (see `docs/general_intersections.md`). There `oriented_partition` uses the raw cell capacity, so a connector in-cell has infinite priority. `node_flows` serves in-links with infinite priority first as a dominant tier, so a connector in-cell is served before any road in-cell.
+A connector link (a dummy link) has infinite capacity. At a pure merge of the exact engine, `effective_priorities` gives it a finite priority equal to the capacity of the merge cell, or 1e6 when that capacity is not finite and positive. There `node_flows` decides the outflow of every in-cell, with all turning fractions equal to 1. The aggregate and proportional CTMs also give connectors a finite priority at every junction. At general intersections `node_flows` shares capacity too (see `docs/general_intersections.md`). There `oriented_partition` also calls `effective_priorities`, once for each out-cell with the capacity of that out-cell, before it multiplies by the turning share.
 
 ## Release from the front of a queue
 
@@ -66,7 +66,7 @@ $$
 
 Components $1$ to $k-1$ leave whole and keep their identifiers. Component $k$ leaves in part. The leaving fragment takes the fraction $f$ of every route of component $k$ and gets a new identifier. The rest stays at the front with every route scaled by $1 - f$. Both parts therefore keep the route mix of component $k$. No vehicle behind component $k$ leaves before it, and no route inside it overtakes another.
 
-In the code, `f = remaining / size` with `remaining` the part of $y$ still to release. A component counts as whole when its size is within 1e-12 of what remains, so $f$ is never computed with a zero size. After the release a front component whose route amounts are all at or below 1e-12 is removed as dust.
+In the code, `f = remaining / size` with `remaining` the part of $y$ still to release. A component counts as whole when its size is within $10^{-12}\max(1, y)$ of what remains, so $f$ is never computed with a zero size. The tolerance grows with $y$ because the subtraction of each popped size leaves a rounding residue that grows with $y$. After the release a front component of at most $10^{-12}\max(1, y)$ vehicles is removed as dust, and so is a front whose route amounts are all at or below 1e-12. The solution record stores the removed mass with the end of the component.
 
 The leaving parts get consecutive exit intervals that cover the time step in proportion to their sizes. If parts of sizes $z_1, z_2, \ldots$ leave with total $Z$, part $m$ gets the following interval.
 
@@ -100,7 +100,7 @@ f = \min\left(1,\ \min_{j:\ d_j \sigma > 10^{-12}} \frac{R_j^{\text{rem}}}{d_j\,
 \phi = f\,\sigma
 $$
 
-Every route of the component releases the fraction $\phi$. If $\phi$ is within 1e-9 of 1, the component leaves whole and the next one is served. Otherwise the release stops after this component, and the rest of the queue waits. Each part that leaves is split by out-cell into new components, one per out-cell, with routes in ascending order. The parts get exit intervals in release order, as in a release.
+Every route of the component releases the fraction $\phi$. If $\phi$ is within 1e-9 of 1, it is set to 1 before any route is scaled, so the component leaves whole and the next one is served. Otherwise the release stops after this component, and the rest of the queue waits. Each part that leaves is split by out-cell into new components, one per out-cell, with routes in ascending order. The parts get exit intervals in release order, as in a release.
 
 These cases come from `tests/test_exact_units.py`. Route 0 goes to out-cell 100 and route 1 to out-cell 200.
 
@@ -116,13 +116,13 @@ In the first row exit 200 can take only 2 vehicles while the component wants to 
 
 At a pure merge several in-cells send into one merge cell. The node model first fixes each in-cell's outflow, and each in-cell then releases from its front as above. Each released part carries the sub-interval of the step during which it left. Traffic from different in-cells that leaves at the same moment enters the merge cell at the same moment, so it cannot be ordered and is mixed.
 
-`exact/merge.py` cuts the time step at every interval end of every in-cell. This is the union of breakpoints of Bar-Gera and Carey (2017, section 4.1). The breakpoints are 0, $\Delta t$ and every interval start and end, sorted, with breakpoints closer than 1e-9 kept once. Inside each window $[l_w, h_w]$, exactly one part of each in-cell is active. The window takes the share of that part proportional to the window's length. For in-cell $k$ with active part $[t_k^{\text{start}}, t_k^{\text{end}}]$ holding $x_{k,r}$ vehicles of route $r$, the new component of window $w$ holds the following amount of route $r$.
+`exact/merge.py` cuts the time step at every interval end of every in-cell. This is the union of breakpoints of Bar-Gera and Carey (2017, section 4.1). The breakpoints are 0, $\Delta t$ and every interval start and end, sorted, with breakpoints closer than $\Delta t / (3 \times 10^{10})$ kept once. This tolerance is 1e-9 s at the default tick of 30 s. It is a fraction of the tick because every stamp is proportional to the tick, so the merge gives the same result for any tick length up to float rounding. Inside each window $[l_w, h_w]$, exactly one part of each in-cell is active. The window takes the share of that part proportional to the window's length. For in-cell $k$ with active part $[t_k^{\text{start}}, t_k^{\text{end}}]$ holding $x_{k,r}$ vehicles of route $r$, the new component of window $w$ holds the following amount of route $r$.
 
 $$
 z_{w,r} = \sum_k \frac{h_w - l_w}{t_k^{\text{end}} - t_k^{\text{start}}}\, x_{k,r}
 $$
 
-A window whose total exceeds 1e-12 becomes a new component, and the new components enter the merge cell in time order. This keeps FIFO order across the merge.
+Two rules keep every vehicle. A part that is too narrow to cover any window becomes a window of its own, placed in time order. A route amount of at most 1e-12 in a window moves to the window that takes the largest share of the part that carries it. A window with a positive total becomes a new component, and the new components enter the merge cell in time order. This keeps FIFO order across the merge.
 
 `tests/test_exact_units.py` (`test_paper_bc_example_aligns_intervals`) checks a merge with a time step of 12 s. In-cell B releases 2, 5 and 4 vehicles of route 0 in the intervals [1, 3], [3, 8] and [8, 12]. In-cell C releases 4 and 7 vehicles of route 1 in [1, 5] and [5, 12]. The breakpoints are 0, 1, 3, 5, 8 and 12. The window [0, 1] has no active part, so the merge makes four components.
 

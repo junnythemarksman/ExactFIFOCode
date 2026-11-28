@@ -5,13 +5,15 @@ feeds several out-cells. The engine resolves it in rounds within one time
 step.
 
 1. Each in-cell offers the front of its queue, component by component, up to
-   its remaining sending capacity. It stops before a component that needs an
-   out-cell with no receiving capacity left, because under FIFO that component
-   blocks everything behind it.
+   its remaining sending capacity. It stops before a component that sends more
+   than ``DUST`` (1e-12) vehicles to an out-cell with no receiving capacity
+   left, because under FIFO that component blocks everything behind it. Dust
+   bound for a full out-cell does not block, as at a pure diverge.
 2. For each out-cell separately, its remaining receiving capacity is shared
    among the in-cells that offer traffic to it. The sharing uses the node model
    ``node_flows`` with the oriented priority ``q_max_i * beta_ij`` of Wright et
-   al. (2017), where ``beta_ij`` is the share of in-cell ``i``'s offer bound
+   al. (2017), with an infinite ``q_max_i`` made finite by
+   ``effective_priorities`` as at a pure merge, where ``beta_ij`` is the share of in-cell ``i``'s offer bound
    for out-cell ``j``. This is the capacity-proportional rule of Tampere et al.
    (2011) applied to one out-cell at a time, so no out-cell's capacity is
    promised twice.
@@ -39,7 +41,7 @@ import math
 from collections import deque
 
 from exactfifo import _debug
-from exactfifo._numerics import nan_ignoring_max, nan_ignoring_min, left_fold_sum
+from exactfifo._numerics import DUST, left_fold_sum, nan_ignoring_max, nan_ignoring_min
 from exactfifo.discretize import CellGraph
 from exactfifo.exact.components import (
     IdMinter,
@@ -55,7 +57,7 @@ from exactfifo.exact.components import (
 from exactfifo.exact.diverge import diverge_emit_lineage_rows
 from exactfifo.exact.merge import merge_breakpoint_split_lineage
 from exactfifo.flow import receiving, sending
-from exactfifo.node_model import node_flows
+from exactfifo.node_model import effective_priorities, node_flows
 
 
 def _row_add(row: dict[int, float], key: int, delta: float) -> None:
@@ -86,7 +88,7 @@ def combined_shares(demand: list[dict[int, float]], recv: dict[int, float]) -> l
         sh: dict[int, float] = {}
         for oc, d in dm.items():
             tot = total.get(oc, 0.0)
-            if tot > 1e-12:
+            if tot > DUST:
                 r = recv.get(oc, 0.0)
                 sh[oc] = r * d / tot
         out.append(sh)
@@ -94,18 +96,21 @@ def combined_shares(demand: list[dict[int, float]], recv: dict[int, float]) -> l
 
 
 def oriented_partition(
-    demand: list[dict[int, float]], recv: dict[int, float], in_qmax: list[float]
+    demand: list[dict[int, float]], recv: dict[int, float], in_qmax: list[float], out_qmax: dict[int, float]
 ) -> list[dict[int, float]]:
     """Share each out-cell's receiving capacity among the in-cells that offer traffic to it.
 
     For each out-cell ``oc`` that some in-cell demands, its capacity
     ``recv[oc]`` (0 when missing) is shared by ``node_flows`` as a merge with one
     out-cell, among the in-cells whose demand for ``oc`` exceeds 1e-12, with
-    priority ``in_qmax[i] * beta_i``. Here ``beta_i`` is in-cell ``i``'s demand
-    for ``oc`` divided by its total demand, summed over out-cells in ascending
-    order. Shares at most 1e-12 are left out. Each out-cell is shared on its
-    own, so one in-cell's shares are not tied to one release fraction across
-    out-cells. That coupling comes from the per-component release afterwards.
+    priority ``p_i * beta_i``. Here ``beta_i`` is in-cell ``i``'s demand for
+    ``oc`` divided by its total demand, summed over out-cells in ascending
+    order, and ``p_i`` is ``in_qmax[i]`` made finite by ``effective_priorities``
+    with the capacity ``out_qmax[oc]`` of the out-cell (infinite when missing),
+    as at a pure merge. A connector in-cell thus competes with road in-cells
+    instead of taking the whole out-cell. Shares at most 1e-12 are left out.
+    Each out-cell is shared on its own, so one in-cell's shares are not tied
+    to one release fraction across out-cells. That coupling comes from the per-component release afterwards.
 
     Domain: demands in ``[0, inf)``, capacities in ``[0, inf]``, ``in_qmax`` in
     ``(0, inf]``. Codomain: ``partition[i][oc]`` in ``[0, demand[i][oc]]`` with
@@ -119,20 +124,21 @@ def oriented_partition(
     partition: list[dict[int, float]] = [{} for _ in range(n_in)]
     out_cells = sorted({k for row in demand for k in row})
     for oc in out_cells:
-        feeders = [i for i in range(n_in) if demand[i].get(oc, 0.0) > 1e-12]
+        feeders = [i for i in range(n_in) if demand[i].get(oc, 0.0) > DUST]
         if not feeders:
             continue
         sendings = [demand[i].get(oc, 0.0) for i in feeders]
         betas = [[1.0] for _ in feeders]
         r = recv.get(oc, 0.0)
+        eff = effective_priorities([in_qmax[i] for i in feeders], out_qmax.get(oc, math.inf))
         priorities = []
-        for i in feeders:
-            beta = demand[i].get(oc, 0.0) / totals[i] if totals[i] > 1e-12 else 0.0
-            priorities.append(in_qmax[i] * beta)
+        for k, i in enumerate(feeders):
+            beta = demand[i].get(oc, 0.0) / totals[i] if totals[i] > DUST else 0.0
+            priorities.append(eff[k] * beta)
         q = node_flows(sendings, betas, [r], priorities)
         for k, i in enumerate(feeders):
             share = q[k][0]
-            if share > 1e-12:
+            if share > DUST:
                 partition[i][oc] = share
     if _debug.DEBUG:
         for oc, r in recv.items():
@@ -150,7 +156,7 @@ def _fallback_row(
 ) -> tuple[dict[int, float], float, bool]:
     """The fallback's offer of one front component: per-out-cell amounts, their total, and a block flag.
 
-    The component is blocked when one of its cohorts above ``eps`` needs an
+    The component is blocked when one of its cohorts above ``DUST`` needs an
     out-cell whose remaining receiving capacity is at most ``eps``. Otherwise
     each cohort takes at most its size and at most what its out-cell can still
     receive after the cohorts before it, so cohorts that share an out-cell
@@ -162,7 +168,7 @@ def _fallback_row(
     for c in front.cohorts:
         oc = oc_of[c.route]
         recv = remaining_recv.get(oc, 0.0)
-        if recv <= eps and c.size > eps:
+        if recv <= eps and c.size > DUST:
             return row, offer, True
         room = left.get(oc, nan_ignoring_max(recv, 0.0))
         take = nan_ignoring_min(c.size, room)
@@ -187,7 +193,8 @@ def compute_combined_stage(
     ``in_deques[k]`` is the queue of in-cell ``in_cells[k]`` and is changed in
     place. Sending and receiving come from the start-of-step occupancies
     ``occ``. The rounds follow the module description, with tolerance 1e-9 on
-    offers and capacities. Identifiers are taken in the order round children,
+    receiving capacities. A sending capacity or an offer counts when it
+    exceeds ``DUST``. Identifiers are taken in the order round children,
     then merged children. Released parts become departures, and merged
     components with a cohort above 1e-12 become arrivals that credit their
     whole size as inflow.
@@ -219,6 +226,7 @@ def compute_combined_stage(
     n_in = len(in_cells)
     remaining_send = [sending(occ[i], graph.cells[i].q_max) for i in in_cells]
     in_qmax = [graph.cells[i].q_max for i in in_cells]
+    out_qmax = {oc: graph.cells[oc].q_max for oc in out_cells}
 
     in_rounds: list[list[tuple[dict[int, list[TrafficComponent]], list[TrafficComponent], float]]] = [
         [] for _ in range(n_in)
@@ -254,30 +262,37 @@ def compute_combined_stage(
         demand: list[dict[int, float]] = [{} for _ in range(n_in)]
         for k, i in enumerate(in_cells):
             cap = remaining_send[k]
-            if cap <= eps:
+            if cap <= DUST:
                 continue
             oc_of = out_cell_of[i]
             acc = 0.0
             for g in in_deques[k]:
-                if acc >= cap - eps:
-                    break
-                blocked = any(remaining_recv.get(oc_of[c.route], 0.0) <= eps for c in g.cohorts)
-                if blocked:
+                if acc >= cap - DUST:
                     break
                 gsize = g.size()
                 room = cap - acc
                 frac = 1.0 if gsize <= room else room / gsize
+                # As at a pure diverge, an out-cell blocks the component only
+                # when the component's potential flow into it exceeds DUST.
+                sub: dict[int, float] = {}
+                for c in g.cohorts:
+                    _row_add(sub, oc_of[c.route], c.size)
+                blocked = any(
+                    remaining_recv.get(oc, 0.0) <= eps for oc, sub_size in sub.items() if sub_size * frac > DUST
+                )
+                if blocked:
+                    break
                 for c in g.cohorts:
                     _row_add(demand[k], oc_of[c.route], c.size * frac)
                 acc += gsize * frac
                 if frac < 1.0:
                     break
             offer_mass[k] = acc
-        if all(m <= eps for m in offer_mass):
+        if all(m <= DUST for m in offer_mass):
             break
 
         # Step 2: share each out-cell's remaining capacity by oriented priority.
-        shares = oriented_partition(demand, remaining_recv, in_qmax)
+        shares = oriented_partition(demand, remaining_recv, in_qmax, out_qmax)
 
         if trace_on:
             for k, i in enumerate(in_cells):
@@ -306,7 +321,7 @@ def compute_combined_stage(
 
         # Step 3: each in-cell releases against its shares; capacities drop by what left.
         for k, i in enumerate(in_cells):
-            if offer_mass[k] <= eps:
+            if offer_mass[k] <= DUST:
                 continue
             len_before = len(in_deques[k])
             d = diverge_emit_lineage_rows(

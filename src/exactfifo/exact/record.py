@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import IntEnum
 
+from exactfifo._numerics import DUST
+
 
 class SplitCause(IntEnum):
     """Why a component was created, split or removed.
@@ -91,7 +93,7 @@ class SolutionRecord:
 
 
 # Crossings at or below this mass are float noise and are not recorded.
-MIN_CROSSING_TOTAL = 1e-12
+MIN_CROSSING_TOTAL = DUST
 
 
 class SolutionRecordBuilder:

@@ -23,7 +23,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import nan_ignoring_min, left_fold_sum
+from exactfifo._numerics import DUST, left_fold_sum, nan_ignoring_min
 from exactfifo.discretize import CellGraph
 from exactfifo.exact.components import (
     Cohort,
@@ -112,7 +112,8 @@ def diverge_emit_lineage_rows(
     ``d_oc * send_frac``, and the factor ``f`` is the minimum over out-cells of
     ``min(remaining receiving / potential, 1)``. The component releases the
     fraction ``exit_frac = f * send_frac`` of every route. If ``exit_frac`` is
-    within 1e-9 of 1 the component leaves whole and the next one is served.
+    within 1e-9 of 1 it is set to 1 before any route is scaled, so the
+    component leaves whole, all of it is counted, and the next one is served.
     Otherwise the release stops after this component.
 
     Inputs. ``out_cell_of`` maps every route in the queue to its out-cell.
@@ -147,11 +148,11 @@ def diverge_emit_lineage_rows(
     while in_cell_groups:
         front = in_cell_groups[0]
         x_g = front.size()
-        if x_g <= 1e-12:
+        if x_g <= DUST:
             in_cell_groups.popleft()
             rank_base[0] += 1
             continue
-        if remaining_send <= 1e-12:
+        if remaining_send <= DUST:
             break
         x_g_star = nan_ignoring_min(x_g, remaining_send)
         send_frac = x_g_star / x_g
@@ -167,7 +168,7 @@ def diverge_emit_lineage_rows(
         f = 1.0
         for oc, sub_size in sub_sorted:
             potential = sub_size * send_frac
-            if potential > 1e-12:
+            if potential > DUST:
                 rr = remaining_recv.get(oc, 0.0)
                 f = nan_ignoring_min(f, nan_ignoring_min(rr / potential, 1.0))
         exit_frac = f * send_frac
@@ -176,8 +177,13 @@ def diverge_emit_lineage_rows(
                 "diverge group blocking decision",
                 x_g=x_g, x_g_star=x_g_star, send_frac=send_frac, f=f, exit_frac=exit_frac,
             )
-        if exit_frac <= 1e-12:
+        if exit_frac <= DUST:
             break
+        # A component within 1e-9 of leaving whole leaves whole. Snapping before
+        # the scaling releases and counts all of it, so none of it is lost.
+        whole = abs(exit_frac - 1.0) < 1e-9
+        if whole:
+            exit_frac = 1.0
         parent_id = front.id
         slice_out: dict[int, list[Cohort]] = {}
         # A cohort too small to release keeps its mass in the cell and is not
@@ -185,7 +191,7 @@ def diverge_emit_lineage_rows(
         skipped = 0.0
         for c in front.cohorts:
             amt = c.size * exit_frac
-            if amt > 1e-12:
+            if amt > DUST:
                 oc = out_cell_of[c.route]
                 if oc in slice_out:
                     slice_out[oc].append(Cohort(c.route, amt))
@@ -194,18 +200,18 @@ def diverge_emit_lineage_rows(
                 c.size *= 1.0 - exit_frac
             else:
                 skipped += amt
-        exited = f * x_g_star - skipped
+        exited = (x_g if whole else f * x_g_star) - skipped
         y_total += exited
         remaining_send -= exited
         for oc, sub_size in sub_sorted:
             if oc in remaining_recv:
                 remaining_recv[oc] -= sub_size * exit_frac
         slices.append((slice_out, exited, parent_id, exit_frac, x_g, rank_base[0] + 1))
-        if abs(exit_frac - 1.0) < 1e-9:
+        if whole:
             in_cell_groups.popleft()
             rank_base[0] += 1
         else:
-            front.cohorts = [c for c in front.cohorts if c.size > 1e-12]
+            front.cohorts = [c for c in front.cohorts if c.size > DUST]
             break
 
     per_out: dict[int, list[TrafficComponent]] = {}

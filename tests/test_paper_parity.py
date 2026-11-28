@@ -128,9 +128,9 @@ def test_pruning_floor_10_to_the_minus_12():
         2, 0.0, 30.0, [Cohort(0, 1e-12)]
     )
     q = deque([dust])
-    assert prune_front(q) == [] and [c.route for c in q[0].cohorts] == [1]
+    assert prune_front(q, 1.0) == [] and [c.route for c in q[0].cohorts] == [1]
     q = deque([kept])
-    assert prune_front(q) == [(2, -0.0)] and not q
+    assert prune_front(q, 1.0) == [(2, 1e-12)] and not q
 
 
 # ---------------------------------------------------------------- Section 2.2 and the worked cases of the metrics

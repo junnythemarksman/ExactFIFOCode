@@ -40,7 +40,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import left_fold_sum
+from exactfifo._numerics import DUST, left_fold_sum
 from exactfifo.chunks import ChunkCurves, ChunkCurvesBuilder
 from exactfifo.curves import CommodityCurves, CommodityCurvesBuilder
 from exactfifo.demand import DemandProfile
@@ -455,8 +455,9 @@ class ExactFifoCtm:
         """The step loop shared by every ``load_*`` method.
 
         Every route must have a non-empty cell path. The within-step stamps are
-        all proportional to ``graph.clock_tick_s``, so the results do not depend
-        on its value. Time per step O(components moved * routes) plus the
+        all proportional to ``graph.clock_tick_s``, and the merge compares them
+        with tolerances that are fractions of it, so the results do not depend
+        on its value beyond float rounding. Time per step O(components moved * routes) plus the
         junction work. Space O(live components * routes).
         """
         n_cells = len(graph.cells)
@@ -567,10 +568,11 @@ class ExactFifoCtm:
                 if k == _ONE_TO_ONE:
                     j = target[i]
                     for g in out[i]:
-                        g.cohorts = [c for c in g.cohorts if c.size > 1e-12]
+                        mass = g.size()
+                        g.cohorts = [c for c in g.cohorts if c.size > DUST]
                         if not g.cohorts:
                             recorder.on_split(SplitCause.DROPPED, -1)
-                            recorder.on_terminal(g.id, t, SplitCause.DROPPED, g.size())
+                            recorder.on_terminal(g.id, t, SplitCause.DROPPED, mass)
                             continue
                         for c in g.cohorts:
                             recorder.on_outflow(i, c.route, c.size)
@@ -587,9 +589,11 @@ class ExactFifoCtm:
                 elif k == _SINK:
                     recorder.on_split(SplitCause.DEPARTURE, -len(out[i]))
                     for g in out[i]:
+                        # Dust cohorts leave uncounted, so the terminal mass,
+                        # the outflow and the exited total all leave them out.
                         per_route = []
                         for c in g.cohorts:
-                            if c.size <= 1e-12:
+                            if c.size <= DUST:
                                 continue
                             recorder.on_outflow(i, c.route, c.size)
                             outflow[i] += c.size
@@ -597,7 +601,7 @@ class ExactFifoCtm:
                             per_route.append((c.route, c.size))
                         if per_route:
                             recorder.on_departure(g.id, i, per_route)
-                        recorder.on_terminal(g.id, t, SplitCause.DEPARTURE, g.size())
+                        recorder.on_terminal(g.id, t, SplitCause.DEPARTURE, left_fold_sum(v for _, v in per_route))
                     out[i] = []
                 elif k == _NONE:
                     raise AssertionError("cells with y > 0 are always one-to-one, sink, or merge in-cells")
