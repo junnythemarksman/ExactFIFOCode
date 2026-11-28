@@ -55,3 +55,61 @@ def test_spacing_must_be_positive_and_finite(dv):
     rc = RouteChunks(tail=[ch(10.0, [(0, 10.0)])], head=[ch(10.0, [(0, 10.0)])])
     with pytest.raises(ValueError, match="dv"):
         fifo_deviation_chunks(curves(rc), dv)
+
+
+@pytest.mark.parametrize("total", [float("nan"), float("inf"), -1.0])
+def test_chunk_totals_that_are_negative_or_not_finite_are_refused(total):
+    # A NaN total once made the sampling loop run forever.
+    rc = RouteChunks(tail=[ch(10.0, [(0, 10.0)])], head=[ch(total, [(0, 10.0)])])
+    with pytest.raises(ValueError, match="chunk total"):
+        fifo_deviation_chunks(curves(rc), 0.5)
+
+
+def _scan_score(rc, n_routes, dv):
+    """The slice score of one link by a fresh linear scan per sample, as first written."""
+
+    def share_at(chunks, v):
+        prefix = [0.0]
+        for c in chunks:
+            prefix.append(prefix[-1] + c.total)
+        k = len(chunks) - 1
+        for i in range(len(chunks)):
+            if prefix[i] < v and v <= prefix[i + 1] + 1e-9:
+                k = i
+                break
+        shares = [0.0] * n_routes
+        if chunks[k].total > 0.0:
+            for r, amount in chunks[k].per_route:
+                if r < n_routes:
+                    shares[r] = amount / chunks[k].total
+        return shares
+
+    g = -0.0
+    for c in rc.head:
+        g += c.total
+    acc, k = 0.0, 1
+    while dv * k <= g + 1e-9:
+        tv = -0.0
+        for t, h in zip(share_at(rc.tail, dv * k), share_at(rc.head, dv * k)):
+            tv += abs(t - h)
+        acc += 0.5 * tv * dv
+        k += 1
+    return acc / g
+
+
+def test_cursor_gives_the_same_bits_as_a_linear_scan():
+    import random
+
+    rng = random.Random(7)
+    for _ in range(200):
+        def chunks(n):
+            out = []
+            for _ in range(n):
+                a, b = rng.choice([0.0, rng.uniform(0, 3)]), rng.uniform(0, 3)
+                out.append(ch(a + b, [(0, a), (1, b)]))
+            return out
+
+        rc = RouteChunks(tail=chunks(rng.randint(1, 8)), head=chunks(rng.randint(1, 8)))
+        for dv in (0.5, 0.37, 0.05):
+            got = fifo_deviation_chunks(curves(rc), dv).per_link[7].composition_tv
+            assert got == _scan_score(rc, 2, dv)

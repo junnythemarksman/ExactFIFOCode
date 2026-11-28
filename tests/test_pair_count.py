@@ -3,6 +3,7 @@ import math
 
 import pytest
 
+from exactfifo.curves import CommodityCurves
 from exactfifo.metrics.pair_count import fifo_order_bounds, shared_segments
 from exactfifo.routing import Route
 from metric_fixtures import from_vehicles, single_link
@@ -606,3 +607,49 @@ def test_shared_segments_one_run_two_runs_none_and_direction():
     assert shared_segments(route([2, 7, 5]), route([2, 9, 5])) == [(2, 2), (5, 5)]
     assert shared_segments(route([1, 2]), route([3, 4])) == []
     assert len(shared_segments(route([2, 3]), route([3, 2]))) == 2
+
+
+def test_an_exit_curve_with_no_entry_curve_is_refused():
+    cc, r = single_link(_sound(), totals=False)
+    del cc.up[(1, 0)]
+    with pytest.raises(ValueError, match="no entry curve"):
+        fifo_order_bounds(cc, r)
+
+
+def two_link_segment(up_first, down_last):
+    """Two routes that share links 1 and 2, with route 0's curves given at the segment's ends."""
+    sound = ([0.0, 0.0, 2.0, 2.0], [0.0, 0.0, 0.0, 2.0])
+    up, down = {}, {}
+    for link in (1, 2):
+        for i in (0, 1):
+            up[(link, i)], down[(link, i)] = list(sound[0]), list(sound[1])
+    up[(1, 0)] = list(up_first)
+    down[(1, 0)] = list(up_first)
+    up[(2, 0)] = list(down_last)
+    down[(2, 0)] = list(down_last)
+    cc = CommodityCurves(links=[1, 2], n_routes=2, up=up, down=down)
+    routes = [Route(origin=0, dest=0, nodes=[], links=[1, 2]) for _ in range(2)]
+    return cc, routes
+
+
+def test_a_segment_that_releases_more_than_entered_it_is_refused():
+    # Each link alone is sound, but route 0 leaves link 2 with 3 vehicles
+    # after only 2 entered link 1.
+    cc, r = two_link_segment([0.0, 2.0, 2.0, 2.0], [0.0, 0.0, 3.0, 3.0])
+    with pytest.raises(ValueError, match="segment"):
+        fifo_order_bounds(cc, r)
+
+
+def test_a_sound_two_link_segment_is_read():
+    cc, r = two_link_segment([0.0, 2.0, 2.0, 2.0], [0.0, 0.0, 2.0, 2.0])
+    near(fifo_order_bounds(cc, r).per_pair[(0, 1)].comparable_veh2, 4.0, "settled mass")
+
+
+def test_traffic_that_enters_in_step_0_is_not_tied_with_step_1():
+    # Route A enters in step 0 and leaves in step 3, route B enters in step 1
+    # and leaves in step 2. The counts order both ends, so the pair is crossed.
+    a = ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0])
+    b = ([0.0, 1.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0])
+    lo, hi = lo_hi([a, b])
+    near(lo, 1.0, "lower")
+    near(hi, 1.0, "upper")

@@ -29,12 +29,13 @@ check passes, because no floating-point sum is taken over a hash-map order.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from exactfifo import _debug
 from exactfifo._numerics import nan_ignoring_max, left_fold_sum
 from exactfifo.chunks import ChunkCurves
-from exactfifo.exact.record import GroupRecord, SolutionRecord, SplitCause
+from exactfifo.exact.record import GroupRecord, SolutionRecord, SplitCause, SplitEdge
 from exactfifo.verify.solution_checks import CheckResult, fmt
 
 # Default numeric slack of the proportionality, tiling and priority checks.
@@ -107,9 +108,12 @@ def forest_wellformed(run: SolutionRecord) -> CheckResult:
     Otherwise the ancestor of a vehicle, and with it the order the vehicle
     inherits, is not defined. The check fails when an edge names an unknown
     component, when a child is created before its parent, when a component not
-    injected from demand has no parent, or when one of a child's routes is
-    carried by no parent or by two or more parents. It is exact and needs no
-    tolerance. Time O(components + edges x routes per component).
+    injected from demand has no parent, when one of a child's routes is
+    carried by no parent or by two or more parents, or when the parent edges
+    form a cycle, so that a component is its own ancestor. Without a cycle
+    every component reaches a root by climbing parent edges. Each component on
+    a cycle, or on a path between two cycles, is reported once. It is exact and needs no tolerance.
+    Time O(components + edges x routes per component).
     """
     r = CheckResult("forest_wellformed")
     groups = {g.id: g for g in run.groups}
@@ -164,7 +168,42 @@ def forest_wellformed(run: SolutionRecord) -> CheckResult:
                     f"child {child_id} route {route} receivable from {carriers} parents"
                     " (ambiguous ancestor)",
                 )
+    for gid in _components_on_cycles(run, groups):
+        r.fail(gid, groups[gid].tick, f"group {gid} is its own ancestor (cycle in the parent edges)")
     return r
+
+
+def _components_on_cycles(run: SolutionRecord, groups: dict[int, GroupRecord]) -> list[int]:
+    """Ids of the components that lie on a cycle of parent edges, or between two cycles, ascending.
+
+    Kahn's algorithm removes every component whose parents are all removed,
+    starting from the components with no parent, and then the same from the
+    other end, removing every component whose children are all removed. What
+    survives both passes reaches a cycle both upward and downward. An empty
+    result means the edges between known components are acyclic, so every
+    component reaches a root by climbing parent edges. Edges that name an
+    unknown component are ignored here, because the caller reports them.
+    Time O(components + edges).
+    """
+    parents: dict[int, list[int]] = {gid: [] for gid in groups}
+    children: dict[int, list[int]] = {gid: [] for gid in groups}
+    for e in run.edges:
+        if e.parent in groups and e.child in groups:
+            parents[e.child].append(e.parent)
+            children[e.parent].append(e.child)
+    alive = set(groups)
+    for up, down in ((parents, children), (children, parents)):
+        pending = {gid: sum(1 for p in up[gid] if p in alive) for gid in alive}
+        ready = [gid for gid, n in pending.items() if n == 0]
+        while ready:
+            u = ready.pop()
+            alive.discard(u)
+            for v in down[u]:
+                if v in pending:
+                    pending[v] -= 1
+                    if pending[v] == 0:
+                        ready.append(v)
+    return sorted(alive)
 
 
 def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
@@ -181,6 +220,15 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
     skipped. The tolerance is relative with a floor,
     ``tol * max(parent_mass * share, 1)``.
 
+    The cut must also keep every route of the parent. A diverge sends each
+    route to its own exit cell, so one cut can give several children that
+    each carry only some routes. These children share the parent, the time
+    step, the cause, the cell, the priority, ``phi`` and ``parent_mass``, and
+    together they form one cut event. Each route of the parent that no child
+    of the event carries counts as a child amount of 0, which fails unless
+    ``phi * parent_mass * share`` is itself within the tolerance, as a route
+    pruned to dust is.
+
     The check relies on ``forest_wellformed`` for the single source of each
     route and on ``tiling_conserved`` to audit the recorded ``parent_mass``.
     Time O(edges x routes per component).
@@ -188,6 +236,12 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
     r = CheckResult("split_proportional")
     groups = {g.id: g for g in run.groups}
     shares: dict[int, tuple[float, dict[int, float]]] = {}
+    # Routes carried by the children of each cut event, keyed as described above.
+    carried: dict[tuple, set[int]] = {}
+    for e in run.edges:
+        child = groups.get(e.child)
+        if child is not None:
+            carried.setdefault(_cut_event(e), set()).update(rt for rt, _ in child.per_route)
 
     for e in run.edges:
         child = groups.get(e.child)
@@ -203,6 +257,9 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
             entry = (total, s)
             shares[e.parent] = entry
         p_total, p_shares = entry
+        if not math.isfinite(p_total):
+            r.fail(e.child, e.tick, f"parent {e.parent} creation mass {fmt(p_total)} is not finite")
+            continue
         if p_total <= 0.0:
             continue  # a parent of zero mass has nothing to split
 
@@ -213,7 +270,7 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
             route_base = e.parent_mass * share
             expected = e.phi * route_base
             allowed = tol * nan_ignoring_max(route_base, 1.0)
-            if abs(d_child - expected) > allowed:
+            if not (abs(d_child - expected) <= allowed):
                 r.fail(
                     e.child,
                     e.tick,
@@ -221,7 +278,25 @@ def split_proportional(run: SolutionRecord, tol: float) -> CheckResult:
                     f" * base {fmt(route_base)} (parent {e.parent} mass-at-split"
                     f" {fmt(e.parent_mass)} share {fmt(share)}; expected {fmt(expected)})",
                 )
+        in_event = carried[_cut_event(e)]
+        for route, share in p_shares.items():
+            if route in in_event:
+                continue
+            route_base = e.parent_mass * share
+            expected = e.phi * route_base
+            if not (abs(expected) <= tol * nan_ignoring_max(route_base, 1.0)):
+                r.fail(
+                    e.child,
+                    e.tick,
+                    f"cut of parent {e.parent} drops route {route}: no child carries it, expected"
+                    f" {fmt(expected)} (phi {fmt(e.phi)} * base {fmt(route_base)})",
+                )
     return r
+
+
+def _cut_event(e: SplitEdge) -> tuple:
+    """The key that groups the edges of one cut of one parent, for ``split_proportional``."""
+    return (e.parent, e.tick, e.cause, e.cell, e.g, e.phi, e.parent_mass)
 
 
 def _consumed_by_children(
@@ -271,7 +346,7 @@ def tiling_conserved(run: SolutionRecord, tol: float) -> CheckResult:
         cons = consumed.get(g.id, 0.0)
         residual = mass - cons - t_mass
         allowed = tol * nan_ignoring_max(mass, 1.0)
-        if abs(residual) > allowed:
+        if not (abs(residual) <= allowed):
             r.fail(
                 g.id,
                 t_tick,
@@ -431,7 +506,7 @@ def chunk_crosscheck(run: SolutionRecord, curves: ChunkCurves, tol: float) -> Ch
                 continue
             for i, ((cid, mass), chunk) in enumerate(zip(ids, chunks)):
                 diff = abs(mass - chunk.total)
-                if diff > allowed:
+                if not (diff <= allowed):
                     r.fail(
                         link,
                         0,
@@ -479,8 +554,8 @@ def phi_priority(run: SolutionRecord, tol: float) -> CheckResult:
             continue  # a re-cut at a node, not a cut at a cell
         if e.cell is not None and e.g is not None:
             cell, g = e.cell, e.g
-            if g == 0:
-                r.fail(cell, e.tick, f"edge {e.parent}->{e.child} carries priority g=0 (ranks are 1-based)")
+            if g < 1:
+                r.fail(cell, e.tick, f"edge {e.parent}->{e.child} carries priority g={g} (ranks are 1-based)")
                 continue
             bucket = buckets.setdefault((cell, e.tick), {})
             entry = bucket.get(e.parent)
@@ -524,7 +599,7 @@ def phi_priority(run: SolutionRecord, tol: float) -> CheckResult:
             pid = by_g[g]
             _, last_phi, last_pm = parents[pid]
             remaining = last_pm * (1.0 - last_phi)
-            if remaining > tol * nan_ignoring_max(last_pm, 1.0):
+            if not (remaining <= tol * nan_ignoring_max(last_pm, 1.0)):
                 r.fail(
                     cell,
                     tick,

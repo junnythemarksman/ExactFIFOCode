@@ -1,8 +1,11 @@
 """Tests for the link score."""
+import logging
+import math
+
 import pytest
 
 from exactfifo.curves import CommodityCurves
-from exactfifo.metrics.link_score import fifo_deviation
+from exactfifo.metrics.link_score import LinkDeviation, _network_summary, fifo_deviation
 from metric_fixtures import from_vehicles, single_link
 
 
@@ -35,8 +38,9 @@ def test_perfect_fifo_reads_zero():
 
 
 def test_reordered_exit_reads_positive():
-    up = [(0, [2.0, 2.0, 2.0, 2.0]), (1, [0.0, 0.0, 2.0, 2.0])]
-    down = [(0, [0.0, 0.0, 2.0, 2.0]), (1, [0.0, 2.0, 2.0, 2.0])]
+    # Route 0 enters first and leaves last.
+    up = [(0, [2.0, 2.0, 2.0, 2.0]), (1, [0.0, 2.0, 2.0, 2.0])]
+    down = [(0, [0.0, 0.0, 0.0, 2.0]), (1, [0.0, 0.0, 2.0, 2.0])]
     dev = fifo_deviation(synth(up, down), 0.5, 30.0)
     assert dev.network_max > 0.2
     assert dev.network_max <= 1.0 + 1e-9
@@ -103,3 +107,50 @@ def test_clock_tick_must_be_positive_and_finite(tick):
     cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
     with pytest.raises(ValueError, match="clock_tick_s"):
         fifo_deviation(cc, 0.5, tick)
+
+
+def test_link_totals_that_disagree_with_the_routes_are_refused():
+    cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
+    cc.total_up[7][1] += 1.0
+    with pytest.raises(ValueError, match="total"):
+        fifo_deviation(cc, 0.5, 30.0)
+
+
+@pytest.mark.parametrize("where", ["up", "down"])
+def test_a_route_curve_that_is_not_finite_is_refused(where):
+    cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
+    getattr(cc, where)[(7, 0)][2] = float("nan")
+    with pytest.raises(ValueError, match="not finite"):
+        fifo_deviation(cc, 0.5, 30.0)
+
+
+def test_a_decreasing_route_curve_is_refused():
+    cc = synth([(0, [1.0, 2.0, 1.0, 2.0])], [(0, [0.0, 1.0, 1.0, 1.0])])
+    with pytest.raises(ValueError, match="decreases"):
+        fifo_deviation(cc, 0.5, 30.0)
+
+
+@pytest.mark.parametrize("dv", [1e-9, 1e-10])
+def test_a_spacing_at_or_below_the_crossing_tolerance_is_refused(dv):
+    # The entry total is 0 in step 0, so a count of 1e-9 or less would be read
+    # in step 0 and divide by an entry count of 0.
+    cc = synth([(0, [0.0, 2.0, 2.0, 2.0])], [(0, [0.0, 0.0, 2.0, 2.0])])
+    with pytest.raises(ValueError, match="dv"):
+        fifo_deviation(cc, dv, 30.0)
+
+
+def test_a_spacing_above_the_link_volume_warns(caplog):
+    cc = synth([(0, [1.0, 2.0, 2.0, 2.0])], [(0, [0.0, 1.0, 2.0, 2.0])])
+    with caplog.at_level(logging.WARNING, logger="calc.verify"):
+        dev = fifo_deviation(cc, 5.0, 30.0)
+    assert dev.per_link[7].composition_tv == 0.0
+    assert any("exceeds" in rec.getMessage() and rec.levelno == logging.WARNING for rec in caplog.records)
+
+
+def test_network_max_propagates_nan_like_network_mean():
+    per_link = {
+        1: LinkDeviation(composition_tv=0.2, max_tt_spread_s=0.0, volume=1.0),
+        2: LinkDeviation(composition_tv=float("nan"), max_tt_spread_s=0.0, volume=1.0),
+    }
+    network_max, network_mean = _network_summary(per_link)
+    assert math.isnan(network_max) and math.isnan(network_mean)

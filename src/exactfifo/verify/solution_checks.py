@@ -6,6 +6,8 @@ correct solution of the cell transmission model has. The checks run no
 simulation. ``verify_solution`` runs them all and reports ``overall`` as the
 logical AND of the individual results. Each failed check keeps the cell, the
 time step and a description of up to 64 failures, so a failure can be located.
+Every comparison is written so that a NaN or an infinite value where a finite
+one is required fails the check instead of slipping past it.
 """
 from __future__ import annotations
 
@@ -141,16 +143,19 @@ def occupancy_bounds(steps: list[StepState], graph: CellGraph, tol: float) -> Ch
     A cell holds a nonnegative number of vehicles and can never hold more
     than its jam occupancy ``n_max``, so a value outside ``[0, n_max]`` means
     the model created or overfilled mass. The check fails when an occupancy is
-    below ``-tol`` or above ``n_max + tol``. Cells with infinite ``n_max``
-    (dummy cells) have no upper bound. Time O(steps x cells).
+    not finite, below ``-tol`` or above ``n_max + tol``. Cells with infinite
+    ``n_max`` (dummy cells) have no upper bound. Time O(steps x cells).
     """
     r = CheckResult("occupancy_bounds")
     for t, step in enumerate(steps):
         for c, cs in enumerate(step.cells):
+            if not math.isfinite(cs.occupancy):
+                r.fail(c, t, f"occupancy {fmt(cs.occupancy)} is not finite")
+                continue
             if cs.occupancy < -tol:
                 r.fail(c, t, f"negative occupancy {fmt(cs.occupancy)}")
             nmax = graph.cells[c].n_max
-            if math.isfinite(nmax) and cs.occupancy > nmax + tol:
+            if not (cs.occupancy <= nmax + tol):
                 r.fail(c, t, f"occ {fmt(cs.occupancy)} > n_max {fmt(nmax)}")
     return r
 
@@ -160,19 +165,21 @@ def cell_flow_conservation(steps: list[StepState], tol: float) -> CheckResult:
 
     Vehicles are neither created nor lost inside a cell, so the occupancy at
     the end of time step ``t`` must equal the occupancy at the end of step
-    ``t - 1`` plus the inflow minus the outflow of step ``t``. For the exact
+    ``t - 1`` plus the inflow minus the outflow of step ``t``. Every cell is
+    empty before step 0, so step 0 is balanced against an occupancy of 0. For
+    the exact
     engine this is a real cross-check, because its occupancy is the sum of its
     traffic components. For the aggregate model it holds by construction. The
-    check fails when the two sides differ by more than ``tol``.
-    Time O(steps x cells).
+    check fails when the two sides differ by more than ``tol`` or the
+    difference is not finite. Time O(steps x cells).
     """
     r = CheckResult("cell_flow_conservation")
-    for t in range(1, len(steps)):
+    for t in range(len(steps)):
         for c in range(len(steps[t].cells)):
-            prev = steps[t - 1].cells[c].occupancy
+            prev = 0.0 if t == 0 else steps[t - 1].cells[c].occupancy
             cur = steps[t].cells[c]
             expected = prev + cur.inflow - cur.outflow
-            if abs(cur.occupancy - expected) > tol:
+            if not (abs(cur.occupancy - expected) <= tol):
                 r.fail(
                     c,
                     t,
@@ -196,7 +203,7 @@ def flow_conservation(steps: list[StepState], graph: CellGraph, tol: float) -> C
         for junc in graph.junctions():
             out_of_in = left_fold_sum(step.cells[c].outflow for c in junc.in_cells)
             into_out = left_fold_sum(step.cells[c].inflow for c in junc.out_cells)
-            if abs(out_of_in - into_out) > tol:
+            if not (abs(out_of_in - into_out) <= tol):
                 r.fail(
                     junc.in_cells[0],
                     t,
@@ -234,7 +241,7 @@ def flow_maximal(steps: list[StepState], graph: CellGraph, tol: float) -> CheckR
             rr = receiving(occ_d_prev, graph.cells[d].q_max, graph.cells[d].n_max)
             expected = nan_ignoring_min(s, rr)
             got = steps[t].cells[c].outflow
-            if abs(got - expected) > slack:
+            if not (abs(got - expected) <= slack):
                 r.fail(
                     c,
                     t,
@@ -251,8 +258,9 @@ def merge_rule(steps: list[StepState], graph: CellGraph, tol: float) -> CheckRes
     first step). More inflow than that would overfill the cell. This is a
     coarse check of the merge. The exact share each entering cell gets is
     checked by the node model while the run is in progress. The check fails
-    when the inflow exceeds a finite receiving flow by more than
-    ``max(tol, 1e-3)``. Time O(steps x cells).
+    when the inflow exceeds the receiving flow by more than
+    ``max(tol, 1e-3)``, or when either is NaN. An infinite receiving flow sets
+    no bound on a finite inflow. Time O(steps x cells).
     """
     r = CheckResult("merge_rule")
     slack = nan_ignoring_max(tol, RECOMPUTE_TOL_FLOOR)
@@ -263,7 +271,7 @@ def merge_rule(steps: list[StepState], graph: CellGraph, tol: float) -> CheckRes
             nmax = graph.cells[c].n_max
             occ_prev = 0.0 if t == 0 else steps[t - 1].cells[c].occupancy
             rr = receiving(occ_prev, graph.cells[c].q_max, nmax)
-            if math.isfinite(rr) and step.cells[c].inflow > rr + slack:
+            if not (step.cells[c].inflow <= rr + slack):
                 r.fail(c, t, f"merge inflow {fmt(step.cells[c].inflow)} > receiving {fmt(rr)}")
     return r
 
@@ -283,7 +291,7 @@ def cfl(net: Network, params: DiscretizeParams) -> CheckResult:
         if link.is_dummy:
             continue
         cn = courant_number(link, params)
-        if cn > 1.0 + CFL_TOL:
+        if not (cn <= 1.0 + CFL_TOL):
             r.fail(i, 0, f"link {link.id} courant {fmt(cn)} > 1")
     return r
 
@@ -299,8 +307,10 @@ def inflow_breakdown(
     A run records flow twice, once as per-step cell outflow and once as
     cumulative curves summed over routes at each recorded link's exit. The
     outflow of a link's last cell in time step ``t`` must equal the increase of
-    the link's total exit curve from step ``t - 1`` to step ``t``. A difference
-    means one of the two recordings lost or invented flow. Links without a last
+    the link's total exit curve from step ``t - 1`` to step ``t``. The curve is
+    0 before step 0, so step 0 compares the curve's first value with the
+    outflow of step 0. A difference means one of the two recordings lost or
+    invented flow. Links without a last
     cell or without a total exit curve are skipped. The check fails when the
     two values differ by more than ``max(tol, 1e-3)``.
     Time O(links x steps).
@@ -314,10 +324,10 @@ def inflow_breakdown(
         total = curves.total_down.get(link)
         if total is None:
             continue
-        for t in range(1, min(len(total), len(steps))):
-            curve_delta = total[t] - total[t - 1]
+        for t in range(min(len(total), len(steps))):
+            curve_delta = total[t] - (0.0 if t == 0 else total[t - 1])
             step_out = steps[t].cells[head].outflow
-            if abs(curve_delta - step_out) > slack:
+            if not (abs(curve_delta - step_out) <= slack):
                 r.fail(
                     head,
                     t,

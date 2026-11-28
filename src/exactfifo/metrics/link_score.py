@@ -19,8 +19,13 @@ from dataclasses import dataclass, field
 
 from exactfifo import _debug
 from exactfifo._numerics import nan_ignoring_max, nan_ignoring_min, left_fold_sum
+from exactfifo.metrics.pair_count import SHAPE_TOL, _validate
 
 _log = logging.getLogger("calc.verify")
+
+# Slack of ``_cross``. A sampled count at or below it can be read in a step
+# whose entry count is 0, so ``dv`` must exceed it.
+CROSS_TOL = 1e-9
 
 
 @dataclass
@@ -45,7 +50,7 @@ class FifoDeviation:
 
     ``network_max`` is the largest link score, 0 when no link has traffic.
     ``network_mean`` is the volume-weighted mean of the link scores, 0 when
-    the total volume is 0.
+    the total volume is 0. Both are NaN when any link score is NaN.
     """
 
     per_link: dict[int, LinkDeviation] = field(default_factory=dict)
@@ -54,13 +59,13 @@ class FifoDeviation:
 
 
 def _cross(cum: list[float], v: float) -> int:
-    """Return the first step whose cumulative count is at least ``v - 1e-9``.
+    """Return the first step whose cumulative count is at least ``v - CROSS_TOL``.
 
     Domain: ``cum`` non-empty and non-decreasing. Codomain: a step index, or
     the last index when the count never reaches ``v``. Time O(T).
     """
     for t, level in enumerate(cum):
-        if level >= v - 1e-9:
+        if level >= v - CROSS_TOL:
             return t
     return len(cum) - 1
 
@@ -96,11 +101,19 @@ def _flow_weighted_mean_tt(up: list[float], down: list[float], clock_tick_s: flo
 
 
 def _network_summary(per_link: dict[int, LinkDeviation]) -> tuple[float, float]:
-    """Return (network_max, network_mean) summed in ascending link order."""
+    """Return (network_max, network_mean) summed in ascending link order.
+
+    A NaN link score makes both values NaN, so the maximum cannot hide a link
+    that the mean reports.
+    """
     ids = sorted(per_link)
     network_max = 0.0
     for link in ids:
-        network_max = nan_ignoring_max(network_max, per_link[link].composition_tv)
+        tv = per_link[link].composition_tv
+        if math.isnan(tv):
+            network_max = math.nan
+            break
+        network_max = nan_ignoring_max(network_max, tv)
     total_volume = left_fold_sum(per_link[link].volume for link in ids)
     if total_volume > 0.0:
         weighted = left_fold_sum(per_link[link].composition_tv * per_link[link].volume for link in ids)
@@ -108,6 +121,42 @@ def _network_summary(per_link: dict[int, LinkDeviation]) -> tuple[float, float]:
     else:
         network_mean = 0.0
     return network_max, network_mean
+
+
+def _validate_totals(curves) -> None:
+    """Refuse link totals that are not the sums of the link's route curves.
+
+    The score reads its shares as route counts over link totals, so totals that
+    disagree with the routes give shares that do not sum to 1. For each link
+    with a total, every step's total must equal the sum of the link's route
+    curves, taken in ascending route order, within ``SHAPE_TOL * max(1, sum)``.
+    A link with an exit total also needs an entry total. Raises ``ValueError``.
+    Time O(total curve length).
+    """
+    routes_of: dict[int, list[int]] = {}
+    for link, route in sorted(curves.up):
+        routes_of.setdefault(link, []).append(route)
+    for a in curves.links:
+        if a in curves.total_down and a not in curves.total_up:
+            raise ValueError(f"link {a} has an exit total and no entry total")
+        for what, total, per_route in (
+            ("entry", curves.total_up.get(a), curves.up),
+            ("exit", curves.total_down.get(a), curves.down),
+        ):
+            if total is None:
+                continue
+            routes = [per_route[(a, i)] for i in routes_of.get(a, [])]
+            if any(len(c) != len(total) for c in routes):
+                raise ValueError(f"link {a}: the {what} total and the route curves cover different numbers of ticks")
+            for t, tot in enumerate(total):
+                summed = 0.0
+                for c in routes:
+                    summed += c[t]
+                if not (abs(tot - summed) <= SHAPE_TOL * nan_ignoring_max(1.0, abs(summed))):
+                    raise ValueError(
+                        f"link {a}: the {what} total {tot!r} at tick {t} is not the sum {summed!r}"
+                        " of the route curves"
+                    )
 
 
 def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
@@ -123,16 +172,23 @@ def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
     Dividing by the count at that step rather than by v keeps each share
     vector summing to 1.
 
-    Domain: ``dv > 0`` and ``clock_tick_s > 0``, and ``curves`` is a
+    Domain: ``dv > 1e-9`` and ``clock_tick_s > 0``, and ``curves`` is a
     ``CommodityCurves`` with per-route curves. Links with no exit total or
     with g_a <= 0 are skipped. Codomain: scores in [0, 1]. Guards: a ``dv``
-    or ``clock_tick_s`` that is not positive and finite raises
-    ``ValueError``, and so do curves carrying only link totals, since a zero
-    from them would read as a clean run. Time O(links * (g_a / dv) * (T + n_routes))
+    that is not finite or not above the crossing slack 1e-9 raises
+    ``ValueError``, since a smaller count can be read in a step with no entry
+    and would divide by 0. A ``clock_tick_s`` that is not positive and finite
+    raises ``ValueError``, and so do curves carrying only link totals, since a
+    zero from them would read as a clean run. The route curves must pass the
+    pair count's input checks (finite, nondecreasing, equal lengths, no exit
+    before entry), and every link total must equal the sum of its route
+    curves within ``SHAPE_TOL``, otherwise ``ValueError``. A link whose volume
+    is below ``dv`` samples no count and scores 0, which is logged as a
+    warning on ``calc.verify``. Time O(links * (g_a / dv) * (T + n_routes))
     for the scores and O(links * n_routes * T) for the travel-time spread.
     """
-    if not (dv > 0.0 and math.isfinite(dv)):
-        raise ValueError(f"dv must be positive and finite, got {dv!r}")
+    if not (dv > CROSS_TOL and math.isfinite(dv)):
+        raise ValueError(f"dv must be finite and above the crossing slack {CROSS_TOL}, got {dv!r}")
     if not (clock_tick_s > 0.0 and math.isfinite(clock_tick_s)):
         raise ValueError(f"clock_tick_s must be positive and finite, got {clock_tick_s!r}")
     if not curves.up and curves.total_up:
@@ -141,6 +197,8 @@ def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
             "route order can be read; this is the totals-only light mode, which these "
             "measures cannot be computed from"
         )
+    _validate(curves)
+    _validate_totals(curves)
     per_link: dict[int, LinkDeviation] = {}
     for a in curves.links:
         total_down = curves.total_down.get(a)
@@ -150,12 +208,17 @@ def fifo_deviation(curves, dv: float, clock_tick_s: float) -> FifoDeviation:
         if g_a <= 0.0:
             continue
         total_up = curves.total_up[a]
+        if dv > g_a + CROSS_TOL:
+            _log.warning(
+                "link score link=%s: dv %r exceeds the link volume %r, so no count is sampled and the score reads 0",
+                a, dv, g_a,
+            )
 
         tv_acc = 0.0
         k = 1
         while True:
             v = dv * float(k)
-            if v > g_a + 1e-9:
+            if v > g_a + CROSS_TOL:
                 break
             t_tail = _cross(total_up, v)
             t_head = _cross(total_down, v)
