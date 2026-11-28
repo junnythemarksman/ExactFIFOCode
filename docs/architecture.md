@@ -528,8 +528,27 @@ The stored traces in `tests/golden` were written by an earlier implementation of
 
 Other running totals, such as the per-cell inflow and outflow of a step, start at `0.0` as in the earlier implementation. The rules above apply only where the code calls the helpers.
 
-The tolerances in the code are fixed constants. E-FIFO-CTM keeps FIFO order exactly up to floating-point rounding and the three tolerances below.
+The tolerances of the exact engine are defined once in `_numerics.py`. E-FIFO-CTM keeps FIFO order exactly up to floating-point rounding and the tolerances below.
 
-- Route amounts and components at or below 1e-12 count as float noise and are pruned (`exact/release.py`, `exact/diverge.py`, `exact/merge.py`).
-- A component leaves whole at a diverge when its exit fraction is within 1e-9 of 1 (`exact/diverge.py`).
-- Merge breakpoints closer than 1e-9 are kept once (`exact/merge.py`).
+- The constant `DUST` is 1e-12 vehicles. Route amounts, components, offers and chunk increases at or below it count as float noise (`exact/release.py`, `exact/diverge.py`, `exact/general.py`, `exact/merge.py`, `exact/record.py`, `chunks.py`).
+- The release from the front of a cell uses `dust_level(y)`, which is `DUST` times the larger of 1 and the outflow `y`. A component counts as whole when its size is within this tolerance of what remains, and a front component no larger than it is pruned. The tolerance grows with `y` because each subtraction of a popped size leaves a rounding residue that grows with `y`.
+- A component leaves whole at a diverge when its exit fraction is within 1e-9 of 1. The fraction is then set to 1, so all of the component leaves (`exact/diverge.py`).
+- The merge compares time stamps with tolerances that are fractions of the clock tick. Breakpoints closer than `STAMP_TOL_FRAC` times the tick are kept once, and a part narrower than `STAMP_WIDTH_FRAC` times the tick is not divided. At the default tick of 30 s these are 1e-9 s and 1e-12 s. Every stamp is proportional to the tick, so the results do not depend on its length beyond float rounding (`exact/merge.py`).
+- At a general intersection a receiving capacity of at most 1e-9 counts as full (`exact/general.py`).
+
+The solution record stores the mass of every component removed as dust with its end, so `tiling_conserved` can account for it. Dust cohorts of at most `DUST` that leave a live component, or that a diverge leaves behind when it releases a component whole, are not recorded. Each is at most 1e-12 vehicles.
+
+### Known differences from the earlier implementation
+
+The earlier implementation shares the defects below. This package fixes them, so its results differ from that implementation wherever one of them occurs. The golden trace of test network 2 was written again for the exact and A-FIFO variants after the diverge fix, and every value in it moved by at most 2.1e-12. No other stored trace changed.
+
+- The release tolerance is `dust_level(y)` instead of an absolute 1e-12, so releasing a large queue no longer cuts a spurious fragment with a fraction just below 1.
+- The terminals of pruned and dropped components store the mass the component held, where the earlier implementation stored `-0.0`. At a sink the terminal mass leaves out dust cohorts, as the outflow and the exited total do.
+- A diverge that releases a component whole moves and counts all of it, where the earlier implementation lost the part `(1 - exit_frac)` of it.
+- At a general intersection an out-cell blocks a component only when the component sends it more than `DUST`, and offers count when they exceed `DUST` instead of 1e-9.
+- At a general intersection a connector in-cell gets a finite priority from `effective_priorities` for each out-cell, as at a pure merge, where the earlier implementation gave it infinite priority.
+- The fallback of a general intersection caps each out-cell cumulatively across the cohorts of one component, so cohorts bound for one out-cell never together exceed its remaining receiving capacity. The earlier implementation caps each cohort on its own.
+- The merge gives a part that covers no window a window of its own, and it moves dust cohorts to the window that takes the largest share of their part. The earlier implementation lost both.
+- The merge tolerances are fractions of the clock tick instead of absolute seconds, so results no longer depend on the tick length.
+- The per-step chunk adapter carries an increase of at most `DUST` into the next chunk instead of dropping it.
+- With the debug checks on, `node_flows` rejects NaN inputs.

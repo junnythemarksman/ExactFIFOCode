@@ -21,6 +21,8 @@ import logging
 from collections import deque
 from dataclasses import dataclass, field
 
+from exactfifo._numerics import DUST
+
 # Numeric traces of the exact engine. Each event carries its numeric fields in
 # the record attribute ``fields``. The events are built only when this logger is
 # enabled for DEBUG, so they cost one level check when it is off and never
@@ -182,4 +184,4 @@ def filtered_per_route(g: TrafficComponent) -> list[tuple[int, float]]:
     Amounts at or below 1e-12 are float noise and are not reported as flow.
     Time O(routes).
     """
-    return [(c.route, c.size) for c in g.cohorts if c.size > 1e-12]
+    return [(c.route, c.size) for c in g.cohorts if c.size > DUST]

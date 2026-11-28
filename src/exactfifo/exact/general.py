@@ -88,7 +88,7 @@ def combined_shares(demand: list[dict[int, float]], recv: dict[int, float]) -> l
         sh: dict[int, float] = {}
         for oc, d in dm.items():
             tot = total.get(oc, 0.0)
-            if tot > 1e-12:
+            if tot > DUST:
                 r = recv.get(oc, 0.0)
                 sh[oc] = r * d / tot
         out.append(sh)
@@ -108,9 +108,9 @@ def oriented_partition(
     order, and ``p_i`` is ``in_qmax[i]`` made finite by ``effective_priorities``
     with the capacity ``out_qmax[oc]`` of the out-cell (infinite when missing),
     as at a pure merge. A connector in-cell thus competes with road in-cells
-    instead of taking the whole out-cell. Shares at most 1e-12 are left out. Each out-cell is shared on its
-    own, so one in-cell's shares are not tied to one release fraction across
-    out-cells. That coupling comes from the per-component release afterwards.
+    instead of taking the whole out-cell. Shares at most 1e-12 are left out.
+    Each out-cell is shared on its own, so one in-cell's shares are not tied
+    to one release fraction across out-cells. That coupling comes from the per-component release afterwards.
 
     Domain: demands in ``[0, inf)``, capacities in ``[0, inf]``, ``in_qmax`` in
     ``(0, inf]``. Codomain: ``partition[i][oc]`` in ``[0, demand[i][oc]]`` with
@@ -124,7 +124,7 @@ def oriented_partition(
     partition: list[dict[int, float]] = [{} for _ in range(n_in)]
     out_cells = sorted({k for row in demand for k in row})
     for oc in out_cells:
-        feeders = [i for i in range(n_in) if demand[i].get(oc, 0.0) > 1e-12]
+        feeders = [i for i in range(n_in) if demand[i].get(oc, 0.0) > DUST]
         if not feeders:
             continue
         sendings = [demand[i].get(oc, 0.0) for i in feeders]
@@ -133,12 +133,12 @@ def oriented_partition(
         eff = effective_priorities([in_qmax[i] for i in feeders], out_qmax.get(oc, math.inf))
         priorities = []
         for k, i in enumerate(feeders):
-            beta = demand[i].get(oc, 0.0) / totals[i] if totals[i] > 1e-12 else 0.0
+            beta = demand[i].get(oc, 0.0) / totals[i] if totals[i] > DUST else 0.0
             priorities.append(eff[k] * beta)
         q = node_flows(sendings, betas, [r], priorities)
         for k, i in enumerate(feeders):
             share = q[k][0]
-            if share > 1e-12:
+            if share > DUST:
                 partition[i][oc] = share
     if _debug.DEBUG:
         for oc, r in recv.items():
