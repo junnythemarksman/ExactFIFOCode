@@ -94,7 +94,7 @@ def test_check_network_1_reproduces(capsys):
     code, out, _ = run(capsys, "run", "test-network-1", "--check")
     assert code == 0
     assert "PASS expected 0.1525" in out and "FAIL" not in out
-    assert out.rstrip().endswith("check      12/12 reproduced")
+    assert out.rstrip().endswith("check      15/15 reproduced")
 
 
 def test_check_network_3_reproduces(capsys):
@@ -119,7 +119,7 @@ def test_check_reports_a_mismatch_and_exits_1(capsys, monkeypatch):
     code, out, _ = run(capsys, "run", "test-network-1", "--check")
     assert code == 1
     assert "FAIL expected 0.5 tolerance 5e-05 observed 0.15245986328744487" in out
-    assert "11/12 reproduced, 1 FAIL" in out
+    assert "14/15 reproduced, 1 FAIL" in out
     code, out, _ = run(capsys, "run", "test-network-1", "--check", "--json")
     assert code == 1
     assert json.loads(out)["check"]["mismatches"] == [
@@ -246,6 +246,74 @@ def test_check_without_pinned_metrics_exits_2(capsys):
     assert "--check: no pinned metrics for this variant" in err
 
 
+def test_check_without_pinned_metrics_is_refused_before_the_run(capsys, monkeypatch):
+    def no_run(*args, **kwargs):
+        raise AssertionError("build_report ran")
+
+    monkeypatch.setattr(sioux_falls, "available", lambda: True)
+    monkeypatch.setattr(cli, "build_report", no_run)
+    code, out, err = run(capsys, "run", "sioux-falls", "--variant", "aggregate", "--check")
+    assert code == cli.EXIT_USAGE == 2 and out == ""
+    assert "no pinned metrics" in err
+
+
+def test_version_prints_the_package_version(capsys, monkeypatch):
+    import exactfifo
+
+    def not_installed(name):
+        raise cli.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(cli.metadata, "version", not_installed)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out == f"exactfifo {exactfifo.__version__}\n"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        cli.IoError("SiouxFallsVehs.csv has SHA-256 0, not the pinned 1"),
+        cli.NetworkError("link 3 names unknown node 9"),
+        PermissionError(13, "Permission denied"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ],
+)
+def test_an_input_error_exits_3_with_one_line(capsys, monkeypatch, error):
+    def fail():
+        raise error
+
+    monkeypatch.setattr(sioux_falls, "available", lambda: True)
+    monkeypatch.setattr(sioux_falls, "build", fail)
+    for cmd in ("run", "verify"):
+        code, out, err = run(capsys, cmd, "sioux-falls")
+        assert code == cli.EXIT_INPUT == 3 and out == ""
+        assert err.startswith("exactfifo: cannot use the input:") and err.count("\n") == 1
+
+
+def test_an_internal_error_keeps_its_traceback(monkeypatch):
+    def fail(*args, **kwargs):
+        raise ValueError("a bug, not an input error")
+
+    monkeypatch.setattr(cli, "build_report", fail)
+    with pytest.raises(ValueError, match="a bug"):
+        cli.main(["run", "test-network-1"])
+
+
+def test_check_network_1_reproduces_the_pair_score_d(capsys):
+    code, out, _ = run(capsys, "run", "test-network-1", "--check", "--json")
+    assert code == 0
+    got = {
+        v["name"]: next(m for m in v["metrics"] if m["name"] == "pair_score_d")
+        for v in json.loads(out)["variants"]
+    }
+    exp = network_1.expected
+    assert {k: m["expected"] for k, m in got.items()} == {
+        "exact": exp.EXACT_ORDER_D, "proportional": exp.COMMODITY_ORDER_D, "afifo": exp.LEVEL2_ORDER_D,
+    }
+    assert all(m["passed"] for m in got.values())
+
+
 def test_value_format_matches_the_reference_tool():
     assert [cli.fmt_value(x) for x in (980.0, 0.017797939, 0.30375, 2.5, -0.0, float("nan"))] == [
         "980", "0.0178", "0.3038", "2.5", "0", "NaN",
@@ -268,7 +336,7 @@ def test_check_sioux_falls_reproduces(sioux_run_report, capsys):
     assert cli.apply_check(sioux_run_report)
     cli.print_run(sioux_run_report)
     out = capsys.readouterr().out
-    assert "22/22 reproduced" in out and "FAIL" not in out
+    assert "25/25 reproduced" in out and "FAIL" not in out
 
 
 @pytest.mark.slow
