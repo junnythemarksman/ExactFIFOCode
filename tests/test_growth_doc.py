@@ -30,7 +30,7 @@ def small_series():
 
 def test_page_charts_match_fresh_runs(small_series):
     for s in small_series:
-        assert f"### {s.title}\n\n{growth_charts.chart(s)}\n\n{growth_charts.legend(s)}\n" in PAGE, s.title
+        assert f"### {s.title}\n\n{growth_charts.chart(s)}\n" in PAGE, s.title
 
 
 def test_page_table_rows_match_fresh_runs(small_series):

@@ -6,9 +6,9 @@ E-FIFO-CTM keeps the order of every vehicle. It cuts a component in two whenever
 
 A-FIFO-CTM runs the same engine. At the end of each time step it then joins the components that arrived in a cell during that step into one component. That join keeps the route totals but gives up the order inside the step. The count per cell therefore stays bounded.
 
-The charts below plot the number of components in the whole network at the end of each time step. The upper line, drawn in orange, is E-FIFO-CTM, and the lower line, drawn in blue, is A-FIFO-CTM. `scripts/growth_charts.py` checks that the A-FIFO-CTM count never exceeds the E-FIFO-CTM count, so the upper line is always E-FIFO-CTM. Each chart shows every fifth or tenth time step on a numeric axis. It stops shortly after the network is empty, while the table covers the whole run and gives the exact peaks. Time steps are counted from 1, as in the working paper.
+The charts below plot the number of components in the whole network at the end of each time step. The legend of each chart names the two lines. The orange line, labeled E-FIFO, is E-FIFO-CTM, and the blue line, labeled A-FIFO, is A-FIFO-CTM. `scripts/growth_charts.py` checks that the A-FIFO-CTM count never exceeds the E-FIFO-CTM count, so the orange line is never below the blue one. Where the two counts are equal, the lines are drawn on top of each other. Each chart shows every fifth or tenth time step on a numeric axis. It stops shortly after the network is empty, while the table covers the whole run and gives the exact peaks. Time steps are counted from 1, as in the working paper.
 
-GitHub draws these charts with the `xychart-beta` diagram of mermaid. A viewer that does not render mermaid shows the chart source, whose two `line` rows hold the plotted values in the same order.
+GitHub draws these charts with the `xychart-beta` diagram of mermaid. Mermaid draws the legend from version 11.17 on, and older versions draw the same chart without it. A viewer that does not render mermaid shows the chart source, whose two `line` rows carry the same labels and hold the plotted values.
 
 ## What the charts show
 
@@ -37,11 +37,9 @@ xychart-beta
     title "Test network 1, traffic components at the end of each time step"
     x-axis "Time step" 5 --> 90
     y-axis "Traffic components"
-    line [6, 16, 22, 25, 28, 32, 35, 41, 42, 41, 25, 20, 15, 9, 6, 1, 0, 0]
-    line [6, 14, 17, 21, 24, 28, 32, 38, 37, 33, 24, 19, 14, 9, 6, 1, 0, 0]
+    line "E-FIFO" [6, 16, 22, 25, 28, 32, 35, 41, 42, 41, 25, 20, 15, 9, 6, 1, 0, 0]
+    line "A-FIFO" [6, 14, 17, 21, 24, 28, 32, 38, 37, 33, 24, 19, 14, 9, 6, 1, 0, 0]
 ```
-
-🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 5 time steps.
 
 ### Test network 2
 
@@ -51,11 +49,9 @@ xychart-beta
     title "Test network 2, traffic components at the end of each time step"
     x-axis "Time step" 10 --> 400
     y-axis "Traffic components"
-    line [54, 142, 294, 375, 476, 652, 801, 980, 1152, 1347, 1473, 1700, 1880, 1992, 2106, 2298, 2474, 2643, 2755, 2920, 3104, 3288, 3396, 3614, 3802, 3899, 4069, 4281, 4320, 4531, 4747, 4841, 4995, 5265, 5306, 5549, 5697, 5758, 5992, 6247]
-    line [24, 78, 114, 124, 130, 134, 140, 142, 145, 148, 154, 166, 167, 172, 176, 178, 181, 186, 188, 192, 196, 198, 202, 206, 208, 212, 216, 218, 222, 226, 228, 232, 236, 238, 242, 246, 248, 252, 256, 258]
+    line "E-FIFO" [54, 142, 294, 375, 476, 652, 801, 980, 1152, 1347, 1473, 1700, 1880, 1992, 2106, 2298, 2474, 2643, 2755, 2920, 3104, 3288, 3396, 3614, 3802, 3899, 4069, 4281, 4320, 4531, 4747, 4841, 4995, 5265, 5306, 5549, 5697, 5758, 5992, 6247]
+    line "A-FIFO" [24, 78, 114, 124, 130, 134, 140, 142, 145, 148, 154, 166, 167, 172, 176, 178, 181, 186, 188, 192, 196, 198, 202, 206, 208, 212, 216, 218, 222, 226, 228, 232, 236, 238, 242, 246, 248, 252, 256, 258]
 ```
-
-🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps.
 
 ### Test network 3
 
@@ -65,11 +61,9 @@ xychart-beta
     title "Test network 3, traffic components at the end of each time step"
     x-axis "Time step" 10 --> 60
     y-axis "Traffic components"
-    line [21, 21, 29, 36, 0, 0]
-    line [21, 21, 29, 36, 0, 0]
+    line "E-FIFO" [21, 21, 29, 36, 0, 0]
+    line "A-FIFO" [21, 21, 29, 36, 0, 0]
 ```
-
-🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps. The two lines are equal at every plotted step, so they are drawn as one line.
 
 ### Sioux Falls
 
@@ -79,11 +73,9 @@ xychart-beta
     title "Sioux Falls, traffic components at the end of each time step"
     x-axis "Time step" 10 --> 140
     y-axis "Traffic components"
-    line [5520, 12322, 19929, 26570, 30938, 34259, 29140, 18746, 7262, 981, 140, 12, 0, 0]
-    line [579, 650, 668, 687, 729, 803, 638, 527, 377, 115, 23, 2, 0, 0]
+    line "E-FIFO" [5520, 12322, 19929, 26570, 30938, 34259, 29140, 18746, 7262, 981, 140, 12, 0, 0]
+    line "A-FIFO" [579, 650, 668, 687, 729, 803, 638, 527, 377, 115, 23, 2, 0, 0]
 ```
-
-🟧 The orange line is E-FIFO-CTM, which keeps the order of every vehicle. 🟦 The blue line is A-FIFO-CTM, which joins the components that arrive in a cell during one time step. Each point is the number of traffic components in the whole network at the end of that time step, plotted every 10 time steps.
 
 <!-- growth charts: end -->
 
