@@ -44,8 +44,9 @@ def node_flows(
 
     Output: ``q[i][j]`` in ``[0, sendings[i] * betas[i][j]]``, supply-feasible.
 
-    Guards: an out-link with zero supply drives the flow into it to 0, never to
-    NaN. Out-links with infinite supply never bind; when only such out-links
+    Guards: no input may be NaN, because a NaN supply never binds and would
+    act as an infinite one. The debug checks reject NaN inputs. An out-link
+    with zero supply drives the flow into it to 0, never to NaN. Out-links with infinite supply never bind; when only such out-links
     remain, the remaining feeders pass their full demand. No division by a
     denominator at or below 1e-12 is attempted.
 
@@ -55,6 +56,12 @@ def node_flows(
     n_in = len(sendings)
     n_out = len(receivings)
     if _debug.DEBUG:
+        # A NaN supply would never bind and so act as an infinite one.
+        for name, xs in (("sendings", sendings), ("receivings", receivings), ("priorities", priorities)):
+            _debug.check(not any(math.isnan(x) for x in xs), f"calc.verify: node_flows {name} contain NaN: {xs}")
+        _debug.check(
+            not any(math.isnan(b) for row in betas for b in row), f"calc.verify: node_flows betas contain NaN: {betas}"
+        )
         for i in range(n_in):
             if sendings[i] > 1e-12:
                 rs = left_fold_sum(betas[i])

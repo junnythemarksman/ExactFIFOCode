@@ -169,3 +169,15 @@ def test_splits_demand_at_diverge():
     ic = g.last_cell_of(1)
     assert approx(tf.beta(j3, ic, g.first_cell_of(3)), 0.5)
     assert approx(tf.beta(j3, ic, g.first_cell_of(9)), 0.5)
+
+
+def test_debug_checks_reject_nan_receiving():
+    from exactfifo import _debug
+
+    was = _debug.DEBUG
+    _debug.set_debug(True)
+    try:
+        with pytest.raises(AssertionError, match="NaN"):
+            node_flows([5.0], [[1.0]], [float("nan")], [1.0])
+    finally:
+        _debug.set_debug(was)
