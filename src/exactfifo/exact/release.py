@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from exactfifo import _debug
-from exactfifo._numerics import nan_ignoring_min, left_fold_sum
+from exactfifo._numerics import DUST, dust_level, left_fold_sum, nan_ignoring_min
 from exactfifo.exact.components import Cohort, IdMinter, RawEdge, TrafficComponent
 
 
@@ -55,21 +55,25 @@ def disaggregate_outflow_lineage(
     each as wide as its share of the total that left.
 
     Domain: ``y >= 0`` and ``tick_s > 0``. Codomain: a list whose total size is
-    ``min(y, occupancy)`` up to 1e-12. Guards: the loop stops when less than
-    1e-12 remains or the queue is empty, and a component counts as whole when
-    its size is within 1e-12 of what remains, so ``f`` is never computed with a
-    zero size. The intervals are stamped only when the total is positive. Time
-    O(components released + routes).
+    ``min(y, occupancy)`` up to ``dust_level(y)``. Guards: the loop stops when
+    no more than ``dust_level(y) = 1e-12 * max(1, y)`` remains or the queue is
+    empty, and a component counts as whole when its size is within
+    ``dust_level(y)`` of what remains, so ``f`` is never computed with a zero
+    size. The tolerance is relative because ``remaining -= size`` leaves a
+    rounding residue that grows with ``y``, and an absolute one would cut a
+    spurious fragment with ``f`` just below 1. The intervals are stamped only
+    when the total is positive. Time O(components released + routes).
     """
     exiting: list[TrafficComponent] = []
     remaining = y
     rank = 0
-    while remaining > 1e-12:
+    tol = dust_level(y)
+    while remaining > tol:
         if not groups:
             break
         front = groups[0]
         gsize = front.size()
-        if gsize <= remaining + 1e-12:
+        if gsize <= remaining + tol:
             g = groups.popleft()
             remaining -= gsize
             rank += 1
@@ -103,20 +107,24 @@ def disaggregate_outflow_lineage(
     return exiting
 
 
-def prune_front(groups: deque[TrafficComponent]) -> list[tuple[int, float]]:
-    """Drop cohorts at or below 1e-12 from the front component and pop it if it empties.
+def prune_front(groups: deque[TrafficComponent], y: float) -> list[tuple[int, float]]:
+    """Remove dust from the front component after a release of ``y`` and pop it if it is dust.
 
     Only the front component is changed in place by a release, so only it can
-    hold such dust. Returns ``[(id, mass)]`` for a popped component, where the
-    mass is the sum of its remaining cohorts (``-0.0`` once all are dropped),
-    and an empty list otherwise. Time O(routes).
+    hold such dust. The front is popped whole when its size is at most
+    ``dust_level(y)``, the tolerance of the release. Otherwise its cohorts at
+    or below ``DUST`` are dropped, and it is popped if none is left. Returns
+    ``[(id, mass)]`` for a popped component, where the mass is its size before
+    any cohort was dropped, and an empty list otherwise. Time O(routes).
     """
     if groups:
         front = groups[0]
-        front.cohorts = [c for c in front.cohorts if c.size > 1e-12]
-        if not front.cohorts:
+        mass = front.size()
+        if mass > dust_level(y):
+            front.cohorts = [c for c in front.cohorts if c.size > DUST]
+        if mass <= dust_level(y) or not front.cohorts:
             g = groups.popleft()
-            return [(g.id, g.size())]
+            return [(g.id, mass)]
     return []
 
 
@@ -150,6 +158,6 @@ def remove_for_cell(cell: deque[TrafficComponent], y: float, tick_s: float, ids:
     exiting = disaggregate_outflow_lineage(cell, y, tick_s, ids, edges)
     len_mid = len(cell)
     tick_boundary_delta = len(exiting) - (len_pre - len_mid)
-    pruned = prune_front(cell)
+    pruned = prune_front(cell, y)
     prune_delta = len(cell) - len_mid
     return RemoveStage(exiting, edges, tick_boundary_delta, prune_delta, pruned)

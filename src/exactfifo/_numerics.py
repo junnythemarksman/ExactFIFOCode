@@ -83,3 +83,28 @@ def dedup_by(v: list[T], same_bucket: Callable[[T, T], bool]) -> None:
             continue
         out.append(cur)
     v[:] = out
+
+
+# Dust policy of the exact engine. An amount of vehicles at or below ``DUST``
+# is float noise. Where an amount is the residue of a running subtraction from a
+# flow ``y``, such as what remains of a release, rounding grows with ``y``, so
+# the threshold is ``dust_level(y) = DUST * max(1, y)`` instead.
+DUST = 1e-12
+
+# Tolerances on within-step time stamps, as fractions of the clock tick. Stamps
+# are proportional to the tick, so these keep the merge independent of its
+# length. At the default tick of 30 s they equal 1e-9 s and 1e-12 s.
+STAMP_TOL_FRAC = 1e-9 / 30.0
+STAMP_WIDTH_FRAC = 1e-12 / 30.0
+
+
+def dust_level(scale: float) -> float:
+    """The dust threshold for amounts computed from a flow of size ``scale``.
+
+    Domain: any float. Codomain: ``[DUST, inf)``, equal to ``DUST * max(1, |scale|)``
+    for finite ``scale`` and to ``DUST`` for an infinite or NaN one, so an
+    unbounded flow never makes every amount dust. Time O(1).
+    """
+    if not math.isfinite(scale):
+        return DUST
+    return DUST * nan_ignoring_max(1.0, abs(scale))
