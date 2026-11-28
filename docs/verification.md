@@ -2,7 +2,7 @@
 
 The package checks a finished run without running a simulation again. It has two sets of checks. The seven solution checks in `src/exactfifo/verify/solution_checks.py` read the per-step cell records that every model variant writes. The six record checks in `src/exactfifo/verify/record_checks.py` read the solution record that only E-FIFO-CTM writes. A third layer of checks runs inside the models while `EXACTFIFO_DEBUG=1` is set.
 
-Each check returns a `CheckResult` with its name, whether it passed and up to 64 failure locations. A failure location holds a cell id or another id named below, a time step and a description. `verify_solution` and `verify_record` run their checks and report `overall`, which is true only when every check passed.
+Each check returns a `CheckResult` with its name, whether it passed and up to 64 failure locations. Every comparison in the solution checks and the record checks is written so that a NaN, or an infinite value where a finite one is required, fails the check instead of passing it. A failure location holds a cell id or another id named below, a time step and a description. `verify_solution` and `verify_record` run their checks and report `overall`, which is true only when every check passed.
 
 ```mermaid
 flowchart TB
@@ -65,7 +65,7 @@ flowchart TB
 
 ### occupancy_bounds
 
-A cell holds a non-negative number of vehicles and never more than its jam occupancy $N$. The check fails when an occupancy is below $-\text{tol}$ or above $N + \text{tol}$. Dummy cells have infinite $N$ and so have no upper bound. A failure means the model created vehicles out of nothing or overfilled a cell.
+A cell holds a non-negative number of vehicles and never more than its jam occupancy $N$. The check fails when an occupancy is not finite, below $-\text{tol}$ or above $N + \text{tol}$. Dummy cells have infinite $N$ and so have no upper bound. A failure means the model created vehicles out of nothing or overfilled a cell.
 
 ### cell_flow_conservation
 
@@ -75,7 +75,7 @@ $$
 \big|\, n_t - (n_{t-1} + \text{in}_t - \text{out}_t) \,\big| \le \text{tol}
 $$
 
-For E-FIFO-CTM this is a real cross-check, because its occupancy is the sum of its traffic components and its flows are counted separately. For the aggregate CTM it holds by construction. A failure means one of the two bookkeepings lost or invented vehicles.
+Every cell is empty before step 0, so step 0 is checked against $n_{-1} = 0$. For E-FIFO-CTM this is a real cross-check, because its occupancy is the sum of its traffic components and its flows are counted separately. For the aggregate CTM it holds by construction. A failure means one of the two bookkeepings lost or invented vehicles.
 
 ### flow_conservation
 
@@ -87,7 +87,7 @@ Between two cells in series the CTM sends $\min(S, R)$, both computed from the o
 
 ### merge_rule
 
-A cell with several predecessors can accept at most its receiving flow, computed from its occupancy at the start of the step, or from 0 before the first step. The check fails when the inflow exceeds a finite receiving flow by more than $\max(\text{tol}, 10^{-3})$. This is a coarse check of the merge. The exact share of each entering cell is checked by the node model while the run is in progress.
+A cell with several predecessors can accept at most its receiving flow, computed from its occupancy at the start of the step, or from 0 before the first step. The check fails when the inflow exceeds the receiving flow by more than $\max(\text{tol}, 10^{-3})$ or when either value is NaN. An infinite receiving flow sets no bound on a finite inflow. This is a coarse check of the merge. The exact share of each entering cell is checked by the node model while the run is in progress.
 
 ### cfl
 
@@ -95,7 +95,7 @@ The CTM is stable only when no vehicle can cross more than one cell in one step.
 
 ### inflow_breakdown
 
-A run records flow twice, once as per-step cell outflow and once as cumulative curves summed over routes at each recorded link's exit. The outflow of a link's last cell in step $t$ must equal the increase of the link's total exit curve from step $t-1$ to step $t$. The check fails when the two differ by more than $\max(\text{tol}, 10^{-3})$. A failure means one of the two recordings lost or invented flow.
+A run records flow twice, once as per-step cell outflow and once as cumulative curves summed over routes at each recorded link's exit. The outflow of a link's last cell in step $t$ must equal the increase of the link's total exit curve from step $t-1$ to step $t$. The curve is 0 before step 0, so step 0 compares the curve's first value with the outflow of step 0. The check fails when the two differ by more than $\max(\text{tol}, 10^{-3})$. A failure means one of the two recordings lost or invented flow.
 
 ## Record checks
 
@@ -103,7 +103,7 @@ A run records flow twice, once as per-step cell outflow and once as cumulative c
 
 ### forest_wellformed
 
-Every traffic component either enters from demand or is cut from earlier components. Each of its routes must come from exactly one parent, or the ancestor of a vehicle, and with it the order the vehicle inherits, is not defined. The check fails in four cases. An edge names an unknown component, a child is created before its parent, a component that was not injected has no parent, or one of a child's routes is carried by no parent or by two or more. The check is exact and needs no tolerance. The failure's `cell` is a component id.
+Every traffic component either enters from demand or is cut from earlier components. Each of its routes must come from exactly one parent, or the ancestor of a vehicle, and with it the order the vehicle inherits, is not defined. The check fails in five cases. An edge names an unknown component, a child is created before its parent, a component that was not injected has no parent, one of a child's routes is carried by no parent or by two or more, or the parent edges form a cycle. A cycle within one time step passes the test on creation times, so the check removes components from both ends with Kahn's algorithm and reports every component that remains. Without a cycle every component reaches an injected root by climbing its parent edges. The check is exact and needs no tolerance. The failure's `cell` is a component id.
 
 ### split_proportional
 
@@ -114,7 +114,9 @@ d^{\text{child}}_r = \phi \cdot m^{\text{parent}} \cdot \text{share}_r, \qquad
 \big|\, d^{\text{child}}_r - \phi\, m^{\text{parent}}\, \text{share}_r \,\big| \le \text{tol} \cdot \max\big(m^{\text{parent}} \text{share}_r,\ 1\big)
 $$
 
-Here $m^{\text{parent}}$ is the parent's mass at the split as recorded on the edge, and $\text{share}_r$ is the route's share of the parent's mass at creation. All children cut by one event share that base. A route the parent does not carry belongs to another parent and is skipped. The check relies on `forest_wellformed` for the single source of each route and on `tiling_conserved` to audit the recorded parent mass.
+Here $m^{\text{parent}}$ is the parent's mass at the split as recorded on the edge, and $\text{share}_r$ is the route's share of the parent's mass at creation. All children cut by one event share that base. A route the parent does not carry belongs to another parent and is skipped.
+
+The cut must also keep every route of the parent. A diverge sends each route to its own exit cell, so one cut can give several children that each carry only some of the parent's routes. These children share the parent, the time step, the cause, the cell, the priority, $\phi$ and $m^{\text{parent}}$, and the check treats them as one cut event. A route of the parent that no child of the event carries counts as a child amount of 0. It fails unless $\phi\, m^{\text{parent}}\, \text{share}_r$ is itself within the tolerance, as for a route pruned to dust. The check relies on `forest_wellformed` for the single source of each route and on `tiling_conserved` to audit the recorded parent mass.
 
 ### tiling_conserved
 
@@ -245,7 +247,7 @@ The solution checks are planted on copies of the E-FIFO-CTM reference records of
 
 | Check | Planted defect |
 |---|---|
-| `occupancy_bounds` | Every occupancy of one dummy sink cell is lowered by 1 vehicle. The cell's balance still holds, so only the sign is wrong. |
+| `occupancy_bounds` | Every occupancy of one dummy sink cell is lowered by 1 vehicle, and 1 more vehicle leaves it in step 0. The cell's balance still holds from the empty start, and an exit curve that reads the cell is raised by the same vehicle, so only the sign is wrong. |
 | `cell_flow_conservation` | One occupancy of a dummy sink cell is raised by 5 vehicles in one step, and nothing else reads that value. |
 | `flow_conservation` | The inflow of the first cell behind a junction is raised by 1e-4 vehicles in one step, with its occupancy raised from then on. This is inside the 1e-3 slack of the other checks but outside the 1e-6 slack of this one. |
 | `flow_maximal` | One step holds back 0.5 vehicles between two cells of one link and the next step releases them, so every balance still holds. |

@@ -31,9 +31,12 @@ from exactfifo.verify.record_checks import (
     TOL_DEFAULT,
     _resolve_min_tail_pos,
     chunk_crosscheck,
+    forest_wellformed,
     live_residual_mass,
     order_preserved,
     phi_priority,
+    split_proportional,
+    tiling_conserved,
     verify_record,
 )
 
@@ -228,6 +231,101 @@ def test_window_edges_are_skipped():
         e.g = None
     c = phi_priority(run, TOL_DEFAULT)
     assert c.passed, c.failures
+
+
+def test_negative_priority_fails():
+    # Both cuts of parent 1 carry g = -1, so the parent keeps one priority and
+    # only the sign is wrong.
+    run = run_priority_bucket()
+    run.edges[0].g = -1
+    run.edges[1].g = -1
+    c = phi_priority(run, TOL_DEFAULT)
+    assert not c.passed and "g=-1" in c.failures[0].detail
+
+
+def run_three_route_cut(children):
+    """Root 1 carries 4.0 on each of routes 0, 1 and 2 and is cut at phi 0.5 into ``children``."""
+    groups = [GroupRecord(1, 0, 0, SplitCause.INJECTION, [(0, 4.0), (1, 4.0), (2, 4.0)])]
+    edges = []
+    for cid, per_route in children:
+        groups.append(GroupRecord(cid, 1, 5, SplitCause.DIVERGE, per_route))
+        edges.append(SplitEdge(1, cid, 0.5, 12.0, SplitCause.DIVERGE, 1, 5, 1))
+    return SolutionRecord(groups=groups, edges=edges)
+
+
+def test_cut_that_drops_a_route_fails_proportional():
+    run = run_three_route_cut([(2, [(0, 2.0), (1, 2.0)])])
+    c = split_proportional(run, TOL_DEFAULT)
+    assert not c.passed and "drops route 2" in c.failures[0].detail
+
+
+def test_diverge_cut_split_by_route_passes_proportional():
+    run = run_three_route_cut([(2, [(0, 2.0)]), (3, [(1, 2.0)]), (4, [(2, 2.0)])])
+    c = split_proportional(run, TOL_DEFAULT)
+    assert c.passed, c.failures
+
+
+def test_diverge_cut_that_drops_a_route_fails_proportional():
+    run = run_three_route_cut([(2, [(0, 2.0)]), (3, [(1, 2.0)])])
+    c = split_proportional(run, TOL_DEFAULT)
+    assert not c.passed and all("drops route 2" in f.detail for f in c.failures)
+
+
+def test_cycle_in_parent_edges_fails_forest():
+    # Groups 2 and 3 each have one parent that carries their route, and both
+    # were created in one time step, so only the cycle 2 -> 3 -> 2 is wrong.
+    run = run_two_split()
+    run.groups += [
+        GroupRecord(3, 1, 0, SplitCause.MERGE, [(0, 1.0)]),
+        GroupRecord(4, 1, 0, SplitCause.MERGE, [(0, 1.0)]),
+    ]
+    run.edges += [
+        SplitEdge(3, 4, 1.0, 1.0, SplitCause.MERGE, 1, None, None),
+        SplitEdge(4, 3, 1.0, 1.0, SplitCause.MERGE, 1, None, None),
+    ]
+    c = forest_wellformed(run)
+    assert not c.passed
+    assert sorted(f.cell for f in c.failures) == [3, 4]
+
+
+def test_self_loop_fails_forest():
+    run = run_two_split()
+    run.edges.append(SplitEdge(2, 2, 1.0, 2.0, SplitCause.MERGE, 1, None, None))
+    cycles = [f.cell for f in forest_wellformed(run).failures if "cycle" in f.detail]
+    assert cycles == [2]
+
+
+NAN = float("nan")
+
+
+def test_nan_child_amount_fails_proportional():
+    run = run_two_split()
+    run.groups[1].per_route = [(0, NAN)]
+    assert not split_proportional(run, TOL_DEFAULT).passed
+
+
+def test_nan_parent_mass_at_creation_fails_proportional():
+    run = run_two_split()
+    run.groups[0].per_route = [(0, NAN)]
+    assert not split_proportional(run, TOL_DEFAULT).passed
+
+
+def test_nan_terminal_mass_fails_tiling():
+    run = run_two_split()
+    run.terminals[1].mass = NAN
+    assert not tiling_conserved(run, TOL_DEFAULT).passed
+
+
+def test_nan_chunk_total_fails_crosscheck():
+    run = run_two_roots_one_link([(1, 5.0)], [(1, 5.0)])
+    curves = ChunkCurves([1], 1, {1: RouteChunks([ch(5.0, [(0, 5.0)])], [ch(NAN, [(0, 5.0)])])})
+    assert not chunk_crosscheck(run, curves, TOL_DEFAULT).passed
+
+
+def test_nan_phi_of_a_non_final_priority_fails():
+    run = run_priority_bucket()
+    run.edges[1].phi = NAN
+    assert not phi_priority(run, TOL_DEFAULT).passed
 
 
 def test_chunk_count_mismatch_fails_crosscheck():
