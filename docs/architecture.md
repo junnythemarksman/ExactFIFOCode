@@ -179,6 +179,7 @@ flowchart TB
     REL --> COMP
     IO --> Prep
     SLICE --> LINKS
+    LINKS --> PAIR
     PATHS --> DISC
     PATHS --> ROUTE
     PROP --> AGG
@@ -533,3 +534,16 @@ The tolerances in the code are fixed constants. E-FIFO-CTM keeps FIFO order exac
 - Route amounts and components at or below 1e-12 count as float noise and are pruned (`exact/release.py`, `exact/diverge.py`, `exact/merge.py`).
 - A component leaves whole at a diverge when its exit fraction is within 1e-9 of 1 (`exact/diverge.py`).
 - Merge breakpoints closer than 1e-9 are kept once (`exact/merge.py`).
+
+## Known differences from the earlier implementation
+
+The checks and the metrics differ from the earlier implementation in the ways listed below. None of them changes a value pinned by the tests.
+
+- Every solution check and record check fails on a NaN, while the earlier implementation passed it because its comparisons were written as `x > tol`.
+- `cell_flow_conservation` and `inflow_breakdown` also check step 0 against an empty network, while the earlier implementation started at step 1.
+- `forest_wellformed` fails when the parent edges form a cycle, which the earlier implementation did not test.
+- `split_proportional` fails when a cut gives no child of its cut event any of a parent route, while the earlier implementation checked only the routes each child carries.
+- The link score refuses route curves that fail the pair count's input checks, link totals that are not the sums of their route curves and a spacing of 1e-9 or less, warns when the spacing exceeds a link's volume, and reports a NaN network maximum when a link score is NaN.
+- The pair count refuses an exit curve that has no entry curve and a segment whose exit curve exceeds its entry curve.
+- The pair count reads a count reached at index 0 of a curve as step 0, while the earlier implementation folded step 0 into step 1.
+- The slice score refuses a chunk total that is negative or not finite, while the earlier implementation looped without end on a NaN total.

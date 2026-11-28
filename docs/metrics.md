@@ -18,7 +18,7 @@ Two vehicles on different routes form a pair. A pair is crossed when one of the 
 
 The curves are kept per time step. They order two vehicles only when the two pass an end of the segment in different steps. A pair whose two vehicles enter in the same step, or leave in the same step, is a tied pair, and the curves do not say which of the two went first. The tied pairs of one entry step, or of one exit step, form a rectangle of pairs called a tie block.
 
-The code splits each route's traffic into buckets by entry step and exit step. It assumes that each route keeps its own order, so the $v$-th vehicle of a route enters at the first step where its entry curve reaches $v$ and leaves at the first step where its exit curve reaches $v$. The cut points of the volume are the values the two curves take. Each piece between two cut points falls into one bucket $(e, x)$ with mass $m$. For two routes $r$ and $s$ with buckets $B_r$ and $B_s$, the code sums bucket products into three parts.
+The code splits each route's traffic into buckets by entry step and exit step. It assumes that each route keeps its own order, so the $v$-th vehicle of a route enters at the first step where its entry curve reaches $v$ and leaves at the first step where its exit curve reaches $v$. Index 0 of a curve is the count at the end of step 0, and the engines record flow in step 0, so a vehicle counted at index 0 belongs to step 0 and is not tied with the vehicles of step 1. The cut points of the volume are the values the two curves take. Each piece between two cut points falls into one bucket $(e, x)$ with mass $m$. For two routes $r$ and $s$ with buckets $B_r$ and $B_s$, the code sums bucket products into three parts.
 
 $$
 Q_{rs} = \sum_{(e,x,m) \in B_r}\ \sum_{(e',x',m') \in B_s} m\,m'\ \mathbf{1}\big[e \ne e',\ x \ne x',\ (e < e') \ne (x < x')\big]
@@ -90,7 +90,7 @@ The test checks $Q = 1.2$, $\tau = 2$, PVP $= 0.24$, VPU $= 0.64$ and $\gamma = 
 
 ### Inputs the pair count refuses
 
-`fifo_order_bounds` raises `ValueError` rather than return a number for curves it cannot read. Each route's entry and exit curves must both exist and have one length, shared with the other routes on the link. They must be finite, start at or above zero and never decrease, and no more may leave than entered. The shape checks allow a slack of `SHAPE_TOL = 1e-9`. Curves that carry only link totals are refused too, since a zero from them would read as a clean run.
+`fifo_order_bounds` raises `ValueError` rather than return a number for curves it cannot read. Each route's entry and exit curves must both exist and have one length, shared with the other routes on the link. An exit curve without an entry curve is refused like an entry curve without an exit curve. The curves must be finite, start at or above zero and never decrease, and no more may leave than entered. A segment of several links reads its entry at its first link and its exit at its last, so for each route the two curves must also have one length, and by no step may more have left the segment than entered it. The shape checks allow a slack of `SHAPE_TOL = 1e-9`. Curves that carry only link totals are refused too, since a zero from them would read as a clean run.
 
 ## The link score
 
@@ -104,13 +104,15 @@ Here $K$ is the largest $k$ with $k \Delta v \le g_a + 10^{-9}$, and $g_a$ is th
 
 The curves are per step, so a step in which two routes pass the same end mixes their shares. A link that keeps FIFO can therefore score above 0, as E-FIFO-CTM does on test network 1.
 
-Each link also gets `max_tt_spread_s`, the spread of the routes' flow-weighted mean travel times on the link, in seconds. It is 0 when fewer than two routes leave the link. The network summary has `network_max`, the largest link score, and `network_mean`, the mean of the link scores weighted by link volume.
+Each link also gets `max_tt_spread_s`, the spread of the routes' flow-weighted mean travel times on the link, in seconds. It is 0 when fewer than two routes leave the link. The network summary has `network_max`, the largest link score, and `network_mean`, the mean of the link scores weighted by link volume. A link score that is NaN makes both summaries NaN.
+
+`fifo_deviation` raises `ValueError` for inputs it cannot read. The route curves must pass the checks of the pair count listed above. Every link total must equal the sum of the link's route curves at every step within `SHAPE_TOL` times the larger of 1 and the sum, because the shares divide route counts by these totals. The spacing $\Delta v$ must be finite and above 1e-9, the slack with which a count is matched to a step. A smaller count can be matched to a step in which nothing has entered yet, and its share would divide by 0. A link whose volume is below $\Delta v$ has no sampled count and scores 0, and the code logs a warning on `calc.verify` when that happens.
 
 `tests/test_link_score.py` gives worked values with $\Delta v = 0.5$. Route A has five vehicles, (1, 3), (1, 3), (1, 4), (1, 4) and (1, 6), and route B has one, (2, 5). The link score is 0.0333. Moving the crossing to a different mix, with route A at (1, 4) and route B at (2, 3), (2, 5), (2, 6), (2, 7) and (2, 8), gives 0.2694 for the same single crossing. Adding route-A vehicles at (1, 1), which meet nobody, lowers the score of the first case. With 5 such vehicles it is 0.0091, and with 15 it is 0.0024.
 
 ## The slice score
 
-`slice_score.fifo_deviation_chunks(curves, dv)` asks the same question as the link score but reads the route mix from chunks. The link volume $g_a$ is the sum of the exit chunk totals. For each count $v$ it finds the entry chunk and the exit chunk that hold $v$ and takes each route's share inside that chunk. A chunk's mix is uniform. The formula is the same as for the link score. The slice score carries no travel-time spread, because chunks carry no clock time.
+`slice_score.fifo_deviation_chunks(curves, dv)` asks the same question as the link score but reads the route mix from chunks. The link volume $g_a$ is the sum of the exit chunk totals. For each count $v$ it finds the entry chunk and the exit chunk that hold $v$ and takes each route's share inside that chunk. A chunk's mix is uniform. The sampled counts only grow, so the code finds these chunks with one cursor per link end that only moves forward, and each link costs time in proportion to its number of chunks plus its number of samples. Every chunk total must be finite and at least 0, otherwise the code raises `ValueError`. The formula is the same as for the link score. The slice score carries no travel-time spread, because chunks carry no clock time.
 
 With chunks from E-FIFO-CTM, two routes that pass an end in the same step stay in separate chunks, so the slice score does not blend them. `tests/test_slice_score.py` checks a case with route 0 entering as 10 vehicles and then route 1 as 10. The exit has 7 of route 0, then a mixed chunk of 3 and 3, then 7 of route 1. The score is $(6 \times 0.5)/20 = 0.15$, the width of the mixed chunk times one half, divided by the volume.
 
