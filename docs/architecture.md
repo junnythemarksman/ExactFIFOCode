@@ -253,7 +253,7 @@ Here $\ell$ is the cell length in m, $N$ (`n_max`) is the jam occupancy of a cel
 
 The cell graph joins consecutive cells of a link. At each node it joins the last cell of every in-link to the first cell of every out-link. A node with at least one in-link and one out-link becomes a `Junction` with its in-cells and out-cells in link order. Entry cells are the first cells of links that start at an origin, and sink cells are the last cells of links that end at a destination.
 
-`routing.py` finds one route per origin-destination pair by Dijkstra's algorithm. The weight of a link is its free-flow travel time in seconds, `length_m / (free_speed_kmh * 1000 / 3600)`, which is infinite when the free speed is not positive or not finite. A later path replaces an earlier one only when it is strictly shorter. `routes_for_demand` skips pairs with no positive demand and pairs that cannot be reached. `align_entries_to_routes` maps each demand entry to the route that carries it. `paths.py` expands a route into the cells it passes.
+`routing.py` finds one route per origin-destination pair by Dijkstra's algorithm. The weight of a link is its free-flow travel time in seconds, `length_m / (free_speed_kmh * 1000 / 3600)`, which is infinite when the free speed is not positive or not finite. A later path replaces an earlier one only when it is strictly shorter. `routes_for_demand` skips pairs with no positive demand. A pair with positive demand raises `ValueError` when its origin or destination is not in the network, when the origin is the destination or when the destination cannot be reached, which also covers a pair behind a dummy link with free speed 0. The reference implementation skips such pairs silently and so drops their vehicles. `align_entries_to_routes` maps each demand entry to the route that carries it. `paths.py` expands a route into the cells it passes. Every model variant expands its routes there, so `cell_path` also rejects a route without links and a route whose last cell is not a sink cell without successors, which the reference implementation does not check.
 
 ### Shared physics
 
@@ -271,7 +271,7 @@ $S$ is the sending flow, the most a cell can send in one tick. $R$ is the receiv
 
 ### Model variants
 
-`aggregate_ctm.py` runs the aggregate CTM. Each step injects demand, moves flow between cells of one link, resolves every junction with `node_flows` and the fixed turning fractions, lets sink cells absorb their sending flow and updates occupancies.
+`aggregate_ctm.py` runs the aggregate CTM. Demand enters the first cell of the route that carries it, and positive demand without a route raises `ValueError`. The reference implementation injects at the first listed link out of the origin whatever the route, and it drops demand from an origin without an entry cell. Each step injects demand, moves flow between cells of one link, resolves every junction with `node_flows` and the fixed turning fractions, lets sink cells absorb their sending flow and updates occupancies.
 
 `proportional_ctm.py` runs the CTM with one occupancy per route in each cell. Aggregate flows follow the same equations. At a junction the fraction of in-cell $i$ bound for out-cell $j$ is the occupancy of the routes in $i$ whose next cell is $j$, divided by the total occupancy of $i$. Every flow is then split among routes in proportion to their occupancy.
 

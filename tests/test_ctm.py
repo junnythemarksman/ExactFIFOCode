@@ -77,7 +77,7 @@ def test_curves_are_monotone_and_conserve_mass():
     g = build_cell_graph(net)
     demand = DemandProfile([OdDemand(100, 105, [5.0, 5.0, 5.0])])
     sink = CollectingSink()
-    AggregateCtm().load(g, net, demand, [], LoadParams(20), sink)
+    AggregateCtm().load(g, net, demand, routes_for_demand(net, demand), LoadParams(20), sink)
     c = accumulate(g, [1], sink.steps)
     up, down = c.up[1], c.down[1]
     assert all(b >= a - 1e-12 for a, b in zip(up, up[1:]))
@@ -120,7 +120,8 @@ def test_link_travel_time_reads_horizontal_gap():
     net = corridor(mid_dest=True)
     g = build_cell_graph(net)
     sink = CollectingSink()
-    AggregateCtm().load(g, net, DemandProfile([OdDemand(100, 105, [5.0])]), [], LoadParams(10), sink)
+    demand = DemandProfile([OdDemand(100, 105, [5.0])])
+    AggregateCtm().load(g, net, demand, routes_for_demand(net, demand), LoadParams(10), sink)
     tt = accumulate(g, [1], sink.steps).link_travel_time(1, 30.0)
     assert all(v >= 0.0 for v in tt)
     assert max(tt) > 0.0
