@@ -13,9 +13,13 @@ Reports go to standard output and diagnostics to standard error through the
 and ``perf.*`` debug logs (see ``exactfifo._debug``).
 
 Exit codes are 0 on success, 1 when a pin is not reproduced or a check fails,
-and 2 on a usage error. Usage errors include an unknown network, a variant the
-network does not report, ``--check`` on a variant with no pinned metric and
-missing Sioux Falls data. ``--debug`` goes after the subcommand.
+2 on a usage error and 3 when an input file cannot be read or is invalid.
+Usage errors include an unknown network, a variant the network does not
+report, ``--check`` on a variant with no pinned metric and missing Sioux Falls
+data. Input errors include a Sioux Falls file that differs from its pinned
+digest, a malformed CSV file, an invalid network and a file that cannot be
+opened or decoded. They print one line to standard error. ``--debug`` goes
+after the subcommand, and ``--version`` before it.
 """
 from __future__ import annotations
 
@@ -27,6 +31,7 @@ import sys
 from dataclasses import dataclass, field
 from importlib import metadata
 
+import exactfifo
 from exactfifo import _debug
 from exactfifo.afifo_ctm import AFifoCtm, Level
 from exactfifo.aggregate_ctm import AggregateCtm
@@ -41,10 +46,13 @@ from exactfifo.exact.engine import (
     LineageRecorder,
 )
 from exactfifo.exact.record import SolutionRecordBuilder
+from exactfifo.io_csv import IoError
 from exactfifo.loader import CollectingSink, LoadParams
 from exactfifo.metrics.link_score import fifo_deviation
+from exactfifo.metrics.order_deviation import fifo_order_deviation
 from exactfifo.metrics.pair_count import fifo_order_bounds
 from exactfifo.metrics.slice_score import fifo_deviation_chunks
+from exactfifo.network import NetworkError, ParseNodeKindError
 from exactfifo.proportional_ctm import ProportionalCtm
 from exactfifo.routing import routes_for_demand
 from exactfifo.scenarios import sioux_falls, network_1, network_2, network_3
@@ -59,6 +67,18 @@ VARIANTS = ("aggregate", "proportional", "exact", "afifo")
 VERIFY_TOL = 1e-6
 # Spacing of the cumulative counts at which the link and slice scores are read.
 DV = 0.5
+# Tolerance of the pair score's FIFO verdict, as in the reference tool. Only the
+# score is reported, so it does not change a printed value.
+ORDER_TOL = 1e-9
+# Variants whose runs carry pins at the reference step counts. The aggregate
+# model records no per-route curves, so it has none.
+PINNED_VARIANTS = ("exact", "proportional", "afifo")
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+EXIT_INPUT = 3
+# Errors of reading or validating input files. They exit with EXIT_INPUT and one
+# line on standard error. Any other exception is a bug and keeps its traceback.
+INPUT_ERRORS = (IoError, NetworkError, ParseNodeKindError, UnicodeDecodeError, OSError)
 SIOUX_LINKS = list(range(1, 77))
 SIOUX_MISSING = (
     "the Sioux Falls input files are not present; run "
@@ -252,14 +272,26 @@ class _Pins:
         return Metric(name, value)
 
 
-def _order_metrics(pin: _Pins, curves, routes, pins: tuple[float, float, float] | None, tol4: float, tol_pairs: float):
-    """Pair count Q, coverage, upper bound Q + tau, PVP and VPU over the network.
+def _order_metrics(
+    pin: _Pins,
+    curves,
+    routes,
+    pins: tuple[float, float, float, float] | None,
+    tol4: float,
+    tol_pairs: float,
+    dv: float,
+    tick_s: float,
+):
+    """Pair score D, pair count Q, coverage, upper bound Q + tau, PVP and VPU over the network.
 
-    ``pins`` holds the expected Q, coverage and upper bound, or ``None``.
+    ``pins`` holds the expected D, Q, coverage and upper bound, or ``None``.
+    D is read at count spacing ``dv`` and tick ``tick_s``.
     """
+    d = fifo_order_deviation(curves, routes, dv, tick_s, ORDER_TOL).network_max
     b = fifo_order_bounds(curves, routes)
-    q, cov, up = pins if pins is not None else (None, None, None)
+    dp, q, cov, up = pins if pins is not None else (None, None, None, None)
     return [
+        pin("pair_score_d", d, dp, tol4),
         pin("pair_count_q", b.network_lower_veh2, q, tol_pairs),
         pin("coverage", b.coverage(), cov, tol4),
         pin("upper_bound", b.network_upper_veh2, up, tol_pairs),
@@ -315,12 +347,12 @@ def _run_network_1(variants, steps: int | None) -> RunReport:
         cc = _commodity(v, g, demand, routes, steps, m.LINKS)
         tv_name, order = pins[v]
         tv = _link_tv(fifo_deviation(cc, m.DV, m.TICK_S), 3)
-        order_pins = tuple(getattr(exp, f"{order}_{k}") for k in ("PAIRS", "COVERAGE", "UPPER"))
+        order_pins = tuple(getattr(exp, f"{order}_{k}") for k in ("D", "PAIRS", "COVERAGE", "UPPER"))
         r.variants.append(
             VariantReport(
                 v,
                 [pin("link3_link_score", tv, getattr(exp, tv_name), exp.TOL_4DP)]
-                + _order_metrics(pin, cc, routes, order_pins, exp.TOL_4DP, exp.TOL_PAIRS),
+                + _order_metrics(pin, cc, routes, order_pins, exp.TOL_4DP, exp.TOL_PAIRS, m.DV, m.TICK_S),
             )
         )
     return r
@@ -453,7 +485,7 @@ def _run_sioux_falls(variants, steps: int | None) -> RunReport:
         ("deviation_steps", dev_steps),
     ]
     order_pins = {
-        v: tuple(getattr(exp, f"{p}_ORDER_{k}") for k in ("PAIRS", "COVERAGE", "UPPER"))
+        v: tuple(getattr(exp, f"{p}_ORDER_{k}") for k in ("D", "PAIRS", "COVERAGE", "UPPER"))
         for v, p in (("exact", "EXACT"), ("proportional", "COMMODITY"), ("afifo", "LEVEL2"))
     }
     for v in _variant_order(variants):
@@ -489,7 +521,7 @@ def _run_sioux_falls(variants, steps: int | None) -> RunReport:
         else:
             want = exp.EXACT_DEV_MAX if v == "exact" else exp.LEVEL2_DEV_MAX
             metrics.append(pin("link_score_network_max", dev.network_max, want, exp.TOL_4DP))
-        metrics += _order_metrics(pin, cc, routes, order_pins[v], exp.TOL_4DP, exp.TOL_PAIRS)
+        metrics += _order_metrics(pin, cc, routes, order_pins[v], exp.TOL_4DP, exp.TOL_PAIRS, DV, 30.0)
         r.variants.append(VariantReport(v, metrics))
     return r
 
@@ -685,10 +717,11 @@ def verification_json(network: str, runs: list[VerifyRun]) -> dict:
 
 
 def _tool_version() -> str:
+    """The installed package version, or ``exactfifo.__version__`` when run from a source tree."""
     try:
         return metadata.version("exactfifo")
     except metadata.PackageNotFoundError:
-        return "unknown"
+        return exactfifo.__version__
 
 
 # ---------------------------------------------------------------- entry point
@@ -726,6 +759,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="exactfifo",
         description="Run the exact FIFO cell transmission model and its variants on the test networks.",
     )
+    p.add_argument("--version", action="version", version=f"%(prog)s {_tool_version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
     lp = sub.add_parser("list", help="list the networks", parents=[common])
     lp.add_argument("--json", action="store_true", help="print a JSON array")
@@ -749,7 +783,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _usage_error(msg: str) -> int:
     print(f"exactfifo: {msg}", file=sys.stderr)
-    return 2
+    return EXIT_USAGE
 
 
 def _select(info: NetworkInfo, variant: str, command: str) -> tuple[str, ...] | None:
@@ -772,6 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     _configure_logging(args.debug)
     try:
         return _dispatch(args)
+    except INPUT_ERRORS as e:
+        print(f"exactfifo: cannot use the input: {e}", file=sys.stderr)
+        return EXIT_INPUT
     finally:
         if _debug.DEBUG != debug_before:
             _debug.set_debug(debug_before)
@@ -803,19 +840,20 @@ def _dispatch(args: argparse.Namespace) -> int:
         if args.steps is not None and args.check:
             return _usage_error("--check compares against pins that hold at the reference step counts only, "
                                 "so it cannot be combined with --steps")
-        report = build_report(info.name, variants, args.steps)
-        if args.check and not report.pinned():
+        # Refuse before the run, which takes minutes on Sioux Falls.
+        if args.check and not any(v in PINNED_VARIANTS for v in variants):
             return _usage_error("--check: no pinned metrics for this variant")
+        report = build_report(info.name, variants, args.steps)
         passed = apply_check(report) if args.check else True
         if args.json:
             print(json.dumps(run_json(report), indent=2))
         else:
             print_run(report)
-        return 0 if passed else 1
+        return 0 if passed else EXIT_FAIL
 
     runs = build_verification(info.name, variants)
     if args.json:
         print(json.dumps(verification_json(info.name, runs), indent=2))
     else:
         print_verification(info.name, runs)
-    return 0 if all(r.overall for r in runs) else 1
+    return 0 if all(r.overall for r in runs) else EXIT_FAIL

@@ -36,6 +36,9 @@ The metric `coverage` is the share of pairs whose order the counts settle.
 The paper's coverage is VPU minus PVP, which equals one minus the printed `coverage`.
 The paper gives these three values in percent.
 
+The run command also prints `pair_score_d`, the pair score D of `docs/metrics.md`, for every variant except the aggregate CTM.
+The paper does not print it, so no table below lists it, but `--check` compares it with its pin.
+
 Each test checks a value twice where a pin exists.
 It compares the computed value with the pin in the scenario module under the reference tolerance.
 It then rounds the computed value to the precision the paper prints and compares the text.

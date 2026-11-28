@@ -89,6 +89,7 @@ The other variants have the same entry point. Replace `ExactFifoCtm()` with `Pro
 The command-line tool lives in `src/exactfifo/cli.py`. It runs as `python -m exactfifo` and is also installed as the `exactfifo` script.
 
 ```text
+python -m exactfifo --version
 python -m exactfifo list [--json] [--debug]
 python -m exactfifo run <network> [--variant aggregate|proportional|exact|afifo|all] [--steps N] [--json] [--check] [--debug]
 python -m exactfifo verify <network> [--variant aggregate|proportional|exact|afifo|all] [--json] [--debug]
@@ -96,25 +97,26 @@ python -m exactfifo verify <network> [--variant aggregate|proportional|exact|afi
 
 - The `list` command prints the four networks with one line about each.
 - The `run` command runs model variants on a network and prints the metrics of each variant. The option `--check` compares every pinned metric with the `expected` values of the network's scenario module and prints PASS or FAIL beside each.
+- The option `--version` prints the package version.
 - The `verify` command runs model variants and applies the seven solution checks to their per-step records. For E-FIFO-CTM it also applies the six record checks to its solution record. On test network 2 it verifies E-FIFO-CTM a second time on the bounded ring, under the name `exact-bounded`.
 
 The default `--variant all` selects the variants that the table below lists for each network. `run` also accepts `aggregate` on every network, and `verify` accepts every variant.
 
 | Network | Variants of `run --variant all` | Variants of `verify --variant all` | Pins checked by `run --check` |
 |---|---|---|---|
-| `test-network-1` | exact, proportional, afifo | exact, proportional | 12 |
+| `test-network-1` | exact, proportional, afifo | exact, proportional | 15 |
 | `test-network-2` | exact | exact | 8 |
 | `test-network-3` | exact, proportional | exact, proportional | 4 |
-| `sioux-falls` | exact, proportional, afifo | exact, proportional | 22 |
+| `sioux-falls` | exact, proportional, afifo | exact, proportional | 25 |
 
 The option `--steps N` runs N time steps instead of the reference counts. The pins hold only at the reference counts, so `--steps` drops them and cannot be combined with `--check`. The option `--json` prints the report as JSON with a `schema_version` field. The option `--debug` turns on the invariant checks and the `calc.*` and `perf.*` debug logs, which go to standard error.
 
-The exit code is 0 on success and 1 when a pin is not reproduced or a check fails. It is 2 on a usage error, such as an unknown network, a variant the network does not report, or missing Sioux Falls data.
+The exit code is 0 on success and 1 when a pin is not reproduced or a check fails. It is 2 on a usage error, such as an unknown network, a variant the network does not report, `--check` on the aggregate variant, which has no pins, or missing Sioux Falls data. It is 3 when an input file cannot be read or is invalid, for example when a Sioux Falls file differs from its pinned SHA-256 digest. An input error prints one line to standard error.
 
 ```bash
 # Reproduce the pinned metrics of test network 1
 python -m exactfifo run test-network-1 --check
-# The last line reads "check      12/12 reproduced"
+# The last line reads "check      15/15 reproduced"
 
 # Run test network 3 with every invariant check and debug log on, as JSON
 python -m exactfifo run test-network-3 --json --debug
@@ -147,7 +149,7 @@ python scripts/fetch_sioux_falls.py
 # On success it prints a line that ends with "all digests match"
 ```
 
-The script pins commit `d1639b4ef218c17928ba573e806ddf8ba5e7ae6d` of that repository. It stops if a downloaded file or a derived file has a different SHA-256 digest from the pinned one. The derivation gives every link a free speed of 60 km/h and a length equal to that speed times its free-flow time. The TNTP file gives free-flow times in units of 0.01 h, and the script reads them as minutes. The jam density of each link is four times its capacity divided by the speed, so a cell holds four times its flow capacity per step. The receiving flow is that of Daganzo (1994) with the ratio of backward wave speed to free speed equal to 1. Congestion therefore moves back at the free speed, and the fundamental diagram is a trapezoid. Each zone becomes a physical node with an origin centroid and a destination centroid, joined by connector links. The demand is the trip table scaled to 10 percent and spread evenly over 60 periods of 30 s. The TNTP trip table is already 0.1 of the daily flows of LeBlanc, Morlok and Pierskalla (1975), so the demand is 1 percent of those flows. Intrazonal pairs and pairs with zero demand are left out. The folder `src/exactfifo/scenarios/data/sioux_falls/` is not tracked by git.
+The script pins commit `d1639b4ef218c17928ba573e806ddf8ba5e7ae6d` of that repository. It stops if a downloaded file or a derived file has a different SHA-256 digest from the pinned one. The package checks the digests of the derived files again each time it loads them. The derivation gives every link a free speed of 60 km/h and a length equal to that speed times its free-flow time. The TNTP file gives free-flow times in units of 0.01 h, and the script reads them as minutes. The jam density of each link is four times its capacity divided by the speed, so a cell holds four times its flow capacity per step. The receiving flow is that of Daganzo (1994) with the ratio of backward wave speed to free speed equal to 1. Congestion therefore moves back at the free speed, and the fundamental diagram is a trapezoid. Each zone becomes a physical node with an origin centroid and a destination centroid, joined by connector links. The demand is the trip table scaled to 10 percent and spread evenly over 60 periods of 30 s. The TNTP trip table is already 0.1 of the daily flows of LeBlanc, Morlok and Pierskalla (1975), so the demand is 1 percent of those flows. Intrazonal pairs and pairs with zero demand are left out. The folder `src/exactfifo/scenarios/data/sioux_falls/` is not tracked by git.
 
 ## How a run works
 
@@ -218,7 +220,7 @@ flowchart TB
     Exact["E-FIFO-CTM engine, exact/<br/>engine.py, release.py, diverge.py<br/>merge.py, general.py, components.py"]
     Records["Run outputs<br/>loader.py, curves.py, chunks.py<br/>exact/record.py"]
     Checks["Checks<br/>verify/solution_checks.py<br/>verify/record_checks.py"]
-    Metrics["Metrics<br/>metrics/pair_count.py, link_score.py<br/>slice_score.py"]
+    Metrics["Metrics<br/>metrics/pair_count.py, link_score.py<br/>slice_score.py, order_deviation.py"]
 
     Checks --> Physics
     Checks --> Prep
@@ -368,6 +370,7 @@ The checks are described in `docs/verification.md`, which also draws the match m
 | `metrics/pair_count.py` | It computes the pair count Q, the tie mass, PVP and VPU. | Pair count |
 | `metrics/link_score.py` | It compares route mixes at equal cumulative counts from per-step curves. | Link score, derived from the FIFO definition of Bar-Gera and Carey (2017, Definition 4) |
 | `metrics/slice_score.py` | It compares route mixes at equal cumulative counts from chunks. | Slice score |
+| `metrics/order_deviation.py` | It computes the pair score D, the share of sampled vehicle pairs whose order inverts on a shared segment. | Pair score D, after Bar-Gera and Carey (2017, Definitions 2 and 3) |
 | `scenarios/` | It builds test networks 1 to 3 and reads Sioux Falls, each with its reference values. | Test networks |
 | `cli.py`, `__main__.py` | They hold the `list`, `run` and `verify` commands. | Command-line tool |
 | `_numerics.py` | It holds float helpers that make results match the reference traces bit for bit. | Float rules |
@@ -386,8 +389,10 @@ The folder `tests/golden` holds stored traces for test networks 1 and 3 and for 
 | `test_metric_pins.py` | The link score, the pair count, PVP and VPU reproduce the working paper's values on networks 1 and 3 and the exact bits of the reference traces. |
 | `test_paper_parity.py` | Every number of the working paper that the package can compute is recomputed and compared with the pin of the scenario module and with the text the paper prints. |
 | `test_cli.py` | The command-line tool lists the networks, reproduces all pins with `--check`, verifies every network, returns the documented exit codes and runs as `python -m exactfifo`. |
-| `test_fetch_sioux_falls.py` | The fetch script parses a few synthetic TNTP lines and derives the three input files offline. It exits with code 1 and one line of text when a download fails. |
-| `test_growth_doc.py` | The growth charts and table in `docs/growth.md` equal fresh runs of the three small networks and the pinned Sioux Falls peak. |
+| `test_fetch_sioux_falls.py` | The fetch script parses a few synthetic TNTP lines and derives the three input files offline. It exits with code 1 and one line of text when a download or a write fails, and it leaves no `.part` file behind. |
+| `test_sioux_falls_digests.py` | The Sioux Falls loader refuses a file whose SHA-256 digest differs from the pinned one. |
+| `test_growth_doc.py` | The growth charts and table in `docs/growth.md` equal fresh runs of the three small networks and the pinned Sioux Falls peak. Without the Sioux Falls data the growth script keeps the Sioux Falls row and chart unchanged. |
+| `test_packaging.py` | The source distribution carries the tests, the docs and the scripts. |
 | `test_schematic.py` | The arrows of both program schematics equal the import statements of the code. |
 | `test_manuscript_examples.py` | The match matrices of Tables 1 and 2 and the merge example of Sections 3.3 and 3.4 of the working paper are recomputed from its equations. |
 | `test_exact_units.py` | Release, merge, diverge and the sharing at general intersections give the expected numbers on small cases, and the exact engine equals the aggregate CTM when all routes share one mix. |
@@ -395,10 +400,10 @@ The folder `tests/golden` holds stored traces for test networks 1 and 3 and for 
 | `test_exact_trace.py` | The rounds at the general intersection of test network 3 match a worked case, and the fallback never runs. |
 | `test_afifo_ctm.py` | The end-of-step merge of A-FIFO-CTM and its gap to E-FIFO-CTM on test network 2 match the reference pins. |
 | `test_solution_checks.py`, `test_record_checks.py` | Every check passes on clean runs, and each planted defect fails exactly the check meant to catch it. |
-| `test_pair_count.py`, `test_link_score.py`, `test_slice_score.py`, `test_chunks.py` | The metrics agree with hand counts, with exhaustive enumeration of orders and with the paper's examples, and they refuse curves they cannot read. |
-| `test_network_core.py`, `test_node_model.py`, `test_ctm.py`, `test_sioux_falls.py` | The network, the CSV readers, the routing, the node model and the two CTM variants behave as their docstrings state. |
+| `test_pair_count.py`, `test_link_score.py`, `test_slice_score.py`, `test_order_deviation.py`, `test_chunks.py` | The metrics agree with hand counts, with exhaustive enumeration of orders and with the paper's examples, and they refuse curves they cannot read. |
+| `test_network_core.py`, `test_io_csv.py`, `test_node_model.py`, `test_ctm.py`, `test_sioux_falls.py` | The network, the CSV readers, the routing, the node model and the two CTM variants behave as their docstrings state. |
 
-The suite holds 430 tests, and 17 of them are marked slow because they run Sioux Falls for several hundred steps.
+The suite holds 489 tests, and 17 of them are marked slow because they run Sioux Falls for several hundred steps.
 
 ```bash
 # Fast tests only (deselects the 17 slow tests)
