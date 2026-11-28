@@ -122,3 +122,45 @@ def test_sink_terminal_mass_agrees_with_counted_outflow():
     summ = ExactFifoCtm().run(g, d, routes, LoadParams(40), CollectingSink(), rec)
     assert rec.terminal and rec.terminal == rec.departed
     assert abs(left_fold_sum(rec.terminal.values()) - summ.cumulative_exited) < 1e-12
+
+
+# Finding 1. Dust bound for a full out-cell does not block a general intersection.
+
+
+def test_general_intersection_dust_to_full_exit_does_not_block():
+    from types import SimpleNamespace
+    from exactfifo.exact.general import compute_combined_stage
+
+    inf = float("inf")
+    graph = SimpleNamespace(cells=[SimpleNamespace(q_max=q, n_max=n) for q, n in
+                                   [(10, 100), (10, 100), (10, inf), (10, 5.0)]])
+    i1 = deque([grp(1, [(0, 5.0), (1, 1e-13)])])
+    occ = [5.0 + 1e-13, 0.0, 0.0, 5.0]
+    st = compute_combined_stage([0, 1], [2, 3], [i1, deque()], occ, graph, {0: {0: 2, 1: 3}, 1: {}}, 30.0,
+                                IdMinter(1))
+    pushed = [(oc, g.size()) for oc, g, _, _ in st.pushes]
+    assert pushed == [(2, 5.0)] and not i1
+
+
+def test_general_intersection_offer_below_eps_still_moves():
+    from types import SimpleNamespace
+    from exactfifo.exact.general import compute_combined_stage
+
+    graph = SimpleNamespace(cells=[SimpleNamespace(q_max=10.0, n_max=100.0) for _ in range(4)])
+    i1 = deque([grp(1, [(0, 5e-10)])])
+    occ = [5e-10, 0.0, 0.0, 0.0]
+    st = compute_combined_stage([0, 1], [2, 3], [i1, deque()], occ, graph, {0: {0: 2}, 1: {}}, 30.0, IdMinter(1))
+    assert [oc for oc, _, _, _ in st.pushes] == [2] and not i1
+
+
+# Finding 2. A connector in-cell gets a finite priority at a general intersection.
+
+
+def test_oriented_partition_finitizes_connector_priority():
+    from exactfifo.exact.general import oriented_partition
+    from exactfifo.node_model import effective_priorities, node_flows
+
+    inf = float("inf")
+    part = oriented_partition([{0: 10.0}, {0: 10.0}], {0: 10.0}, [inf, 10.0], {0: 10.0})
+    merge = node_flows([10.0, 10.0], [[1.0], [1.0]], [10.0], effective_priorities([inf, 10.0], 10.0))
+    assert [row[0] for row in part] == [merge[0][0], merge[1][0]] == [5.0, 5.0]

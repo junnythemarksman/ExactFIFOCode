@@ -12,12 +12,12 @@ Suppose an in-cell's front component is bound for an exit that has just filled u
 
 Each round has four steps.
 
-1. Each in-cell offers the front of its queue. It walks its components from the front and adds them up to its remaining sending flow. It stops before a component that needs an out-cell with no receiving capacity left, because under FIFO that component blocks everything behind it. The last component it reaches may be offered only in part. The offer is a demand per out-cell. The queue itself is not changed in this step.
+1. Each in-cell offers the front of its queue. It walks its components from the front and adds them up to its remaining sending flow. It stops before a component that sends more than 1e-12 vehicles to an out-cell with no receiving capacity left, because under FIFO that component blocks everything behind it. Dust of at most 1e-12 vehicles bound for a full out-cell does not block, as at a pure diverge. The last component it reaches may be offered only in part. The offer is a demand per out-cell. The queue itself is not changed in this step.
 2. For each out-cell separately, its remaining receiving capacity is shared among the in-cells that offer traffic to it. The sharing calls `node_flows` as a merge with one out-cell. The priority of in-cell $i$ toward out-cell $j$ is the oriented priority of Wright et al. (2017), given below. This is the capacity-proportional rule of Tampère et al. (2011) applied to one out-cell at a time, so no out-cell's capacity is promised twice.
 3. Each in-cell then releases from the front of its queue as at a diverge (see `docs/exact_fifo.md`). Its shares act as the receiving capacities of its out-cells, and its offer acts as its sending flow.
 4. The remaining capacities drop by what was actually released, not by the shares. Capacity that was shared out but not used, because a component blocked, returns to the pool. The next round shares it again.
 
-The oriented priority in step 2 uses the in-cell's capacity $Q_i$ and the share of its offer bound for out-cell $j$.
+The oriented priority in step 2 uses the in-cell's capacity $Q_i$ and the share of its offer bound for out-cell $j$. A connector in-cell has infinite capacity, and `effective_priorities` replaces it by the capacity of out-cell $j$, as at a pure merge (see `docs/exact_fifo.md`). A connector therefore competes with road in-cells instead of taking the whole out-cell.
 
 $$
 p_{ij} = Q_i\,\beta_{ij}, \qquad \beta_{ij} = \frac{d_{ij}}{\sum_{j'} d_{ij'}}
@@ -31,7 +31,7 @@ The module also keeps `combined_shares`, which shares in proportion to demand in
 
 The loop stops in any of these cases.
 
-- No in-cell offers more than 1e-9 vehicles.
+- No in-cell offers more than 1e-12 vehicles.
 - Every out-cell has at most 1e-9 of receiving capacity left.
 - A fallback round, described below, releases nothing.
 - The hard round cap is passed.
@@ -42,7 +42,7 @@ $$
 c_1 = G + m + 2, \qquad c_2 = 2\,c_1 + G + n + m + 4
 $$
 
-After round $c_1$, every round ends with a fallback. The fallback serves each in-cell's front component directly against the remaining capacity. Each route takes at most what its out-cell can still receive after the routes before it, so the routes bound for one out-cell never together exceed its remaining receiving capacity. A front component that needs a full out-cell is skipped. The fallback exists so that dust left at a queue front cannot stall the loop. If a fallback round releases nothing, the loop stops, because the remaining block is a real FIFO block. Past round $c_2$ the loop stops, logs one message at ERROR level on `calc.exactfifo` and keeps what it released so far. The vehicles it did not release stay in their in-cell queues for the next step. Mass is conserved, but that step may leave receiving capacity unused. The docstring of `compute_combined_stage` states the same rule.
+After round $c_1$, every round ends with a fallback. The fallback serves each in-cell's front component directly against the remaining capacity. Each route takes at most what its out-cell can still receive after the routes before it, so the routes bound for one out-cell never together exceed its remaining receiving capacity. A front component that sends more than 1e-12 vehicles to a full out-cell is skipped. The fallback exists so that dust left at a queue front cannot stall the loop. If a fallback round releases nothing, the loop stops, because the remaining block is a real FIFO block. Past round $c_2$ the loop stops, logs one message at ERROR level on `calc.exactfifo` and keeps what it released so far. The vehicles it did not release stay in their in-cell queues for the next step. Mass is conserved, but that step may leave receiving capacity unused. The docstring of `compute_combined_stage` states the same rule.
 
 ```mermaid
 flowchart TB
@@ -134,7 +134,7 @@ The slow test `test_sioux_falls_shares_full_out_cells_without_the_fallback` runs
 | Largest number of rounds in one step | 3 |
 | Fallback rounds that released nothing | 0 |
 
-So on Sioux Falls the rounds do share full out-cells among several in-cells. The first cap is at least 4, because every general intersection has at least two out-cells. With at most 3 rounds, no step reaches the fallback.
+These counts were measured while connector in-cells still had infinite priority at general intersections, and they have not been measured again since connectors got a finite priority. So on Sioux Falls the rounds do share full out-cells among several in-cells. The first cap is at least 4, because every general intersection has at least two out-cells. With at most 3 rounds, no step reaches the fallback.
 
 ## What the tests check
 
