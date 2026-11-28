@@ -141,3 +141,13 @@ E-FIFO-CTM has a positive $\gamma$ on both networks although it keeps FIFO order
 ## References
 
 - Bar-Gera, H., Carey, M., 2017. Representation requirements for perfect first-in-first-out verification in continuous flow dynamic models. Transportation Research Part B 100, 284-301. https://doi.org/10.1016/j.trb.2017.02.002
+
+## The pair score D
+
+`order_deviation.fifo_order_deviation(curves, routes, dv, tick_s, tolerance)` computes the pair score D, which the run command prints as `pair_score_d`. It reads the same shared segments as the pair count. For each route on a segment it samples the volumes $v = \Delta v, 2\Delta v, \ldots$ up to the route's volume $g_r$ at the segment's entry. It reads the times at which each sample enters and leaves the segment from the per-step curves by linear interpolation between steps. A pair of samples from two routes is inverted when one enters first and the other leaves first. Two times closer than $10^{-9}$ s are tied, and a tied pair is not inverted.
+
+$$
+D_{rs} = \frac{\Delta v^2 \cdot \#\{\text{inverted sample pairs}\}}{g_r \, g_s}
+$$
+
+A route pair takes the largest $D_{rs}$ over its shared segments, and `network_max` is the largest value over route pairs. The interpolation can order two samples that the per-step curves leave tied, so D can be positive where $Q$ is 0. On Sioux Falls, E-FIFO-CTM has a D of 0.015 and a $Q$ of 0. The pins are 0.30375 for the proportional CTM on test network 1 and 0 for the two FIFO variants. On Sioux Falls they are 0.035833, 0.0090 and 0.0150 for the proportional CTM, A-FIFO-CTM and E-FIFO-CTM. The reference implementation counts the inverted pairs by a double loop. This package counts them in one sweep over the sorted sample times, which gives the same count, and `tests/test_order_deviation.py` checks the two against each other.

@@ -29,6 +29,7 @@ NODE = {
     "loader": "LOAD", "curves": "CURV", "chunks": "CHK", "exact.record": "REC",
     "verify.solution_checks": "SOLC", "verify.record_checks": "RECC",
     "metrics.pair_count": "PAIR", "metrics.link_score": "LINKS", "metrics.slice_score": "SLICE",
+    "metrics.order_deviation": "ORDER",
     "scripts.growth_charts": "GROW", "scripts.fetch_sioux_falls": "FETCH",
 }
 HELPERS = {"_debug", "_numerics"}
@@ -38,7 +39,7 @@ GROUP = {
     "FLOW": "Physics", "NODE": "Physics", "AGG": "Variants", "PROP": "Variants", "AF": "Variants",
     "ENG": "Exact", "REL": "Exact", "DIV": "Exact", "MRG": "Exact", "GEN": "Exact", "COMP": "Exact",
     "LOAD": "Records", "CURV": "Records", "CHK": "Records", "REC": "Records",
-    "SOLC": "Checks", "RECC": "Checks", "PAIR": "Metrics", "LINKS": "Metrics", "SLICE": "Metrics",
+    "SOLC": "Checks", "RECC": "Checks", "PAIR": "Metrics", "LINKS": "Metrics", "SLICE": "Metrics", "ORDER": "Metrics",
     "GROW": "Scripts", "FETCH": "Scripts",
 }
 

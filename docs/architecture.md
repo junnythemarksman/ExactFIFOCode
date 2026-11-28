@@ -140,6 +140,7 @@ flowchart TB
         PAIR["metrics/pair_count.py"]
         LINKS["metrics/link_score.py"]
         SLICE["metrics/slice_score.py"]
+        ORDER["metrics/order_deviation.py"]
     end
 
     MAIN --> CLI
@@ -179,6 +180,7 @@ flowchart TB
     REL --> COMP
     IO --> Prep
     SLICE --> LINKS
+    ORDER --> PAIR
     PATHS --> DISC
     PATHS --> ROUTE
     PROP --> AGG
@@ -204,10 +206,12 @@ flowchart TB
     GROW --> Exact
     GROW --> Records
     GROW --> Inputs
+    FETCH --> Inputs
     FETCH -.->|"writes"| DATA
     DATA -.->|"read by"| SCSF
     CURV -.->|"read by"| PAIR
     CURV -.->|"read by"| LINKS
+    CURV -.->|"read by"| ORDER
     CHK -.->|"read by"| SLICE
 
     classDef script fill:#fefce8,stroke:#ca8a04,stroke-width:2px,color:#1e293b
@@ -223,7 +227,7 @@ flowchart TB
     class NET,DEM,DISC,ROUTE,PATHS,TURN,FLOW,NODE prep
     class AGG,PROP,AF,ENG,REL,DIV,MRG,GEN,COMP run
     class LOAD,CURV,CHK,REC out
-    class SOLC,RECC,PAIR,LINKS,SLICE check
+    class SOLC,RECC,PAIR,LINKS,SLICE,ORDER check
 ```
 
 ## Identifiers and units
@@ -533,3 +537,10 @@ The tolerances in the code are fixed constants. E-FIFO-CTM keeps FIFO order exac
 - Route amounts and components at or below 1e-12 count as float noise and are pruned (`exact/release.py`, `exact/diverge.py`, `exact/merge.py`).
 - A component leaves whole at a diverge when its exit fraction is within 1e-9 of 1 (`exact/diverge.py`).
 - Merge breakpoints closer than 1e-9 are kept once (`exact/merge.py`).
+
+## Known differences from the reference implementation
+
+- The demand reader refuses a row whose origin equals its destination, and a row that names a node missing from the network when the network is given, where the reference implementation accepts both.
+- The Sioux Falls loader checks each input file against its pinned SHA-256 digest before parsing it, which the reference implementation's scenario module does not do.
+- The command-line tool exits with code 3 and one line on standard error when an input file cannot be read or is invalid, a code the reference tool does not use.
+- The pair score D counts inverted sample pairs in one sweep over the sorted sample times rather than by a double loop, and it gives the same count and the same bits.
