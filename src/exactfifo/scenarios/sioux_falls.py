@@ -4,31 +4,59 @@ The input files are not shipped with the package because their source limits
 use to academic research. Run ``scripts/fetch_sioux_falls.py`` once to download
 and derive them into ``DATA_DIR``. The network has 24 zones and 76 links, which
 discretize into 676 cells, and 528 origin-destination pairs with positive
-demand.
+demand. ``build`` checks each file against its pinned SHA-256 digest before it
+parses the file, so the pins are never compared with a run on other inputs.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from exactfifo.demand import DemandProfile
-from exactfifo.io_csv import read_demand, read_network
+from exactfifo.io_csv import IoError, read_demand_from, read_network_from
 from exactfifo.network import Network
 
 DATA_DIR = Path(__file__).parent / "data" / "sioux_falls"
 NUM_STEPS_GROWTH = 500
 NUM_STEPS_DEVIATION = 300
+# SHA-256 digests of the three derived files. scripts/fetch_sioux_falls.py checks
+# its output against the same table, so the two can never disagree.
+OUTPUT_SHA256 = {
+    "SiouxFallsNode.csv": "81d8995b843a85328679b073f9b737468a48dfa10dea0d882dcb00119911baf0",
+    "SiouxFallsLink.csv": "66bbd573af91ca624d1506975e5018676a4dfa1caeaf4ba9723cda7501c8a780",
+    "SiouxFallsVehs.csv": "8d58747885559703fb35a54c461eea195cf5dd7be8869590302f443b15d9287b",
+}
 
 
 def available() -> bool:
-    """True when the derived input files are present."""
-    return all((DATA_DIR / n).is_file() for n in ("SiouxFallsNode.csv", "SiouxFallsLink.csv", "SiouxFallsVehs.csv"))
+    """True when the derived input files are present. ``build`` checks their digests."""
+    return all((DATA_DIR / n).is_file() for n in OUTPUT_SHA256)
+
+
+def _read_checked(name: str) -> str:
+    """Read one derived file, check its SHA-256 digest and return its text.
+
+    The digest is taken of the same bytes that are parsed. Raises ``IoError``
+    on a mismatch and ``FileNotFoundError`` when the file is absent.
+    """
+    data = (DATA_DIR / name).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != OUTPUT_SHA256[name]:
+        raise IoError(
+            f"{DATA_DIR / name} has SHA-256 {digest}, not the pinned {OUTPUT_SHA256[name]}; "
+            "run `python scripts/fetch_sioux_falls.py` again to restore it"
+        )
+    return data.decode("utf-8-sig")
 
 
 def build() -> tuple[Network, DemandProfile]:
-    """Network and demand read from ``DATA_DIR``. Raises ``FileNotFoundError`` when absent."""
-    net = read_network(DATA_DIR / "SiouxFallsNode.csv", DATA_DIR / "SiouxFallsLink.csv")
-    demand = read_demand(DATA_DIR / "SiouxFallsVehs.csv")
-    return net, demand
+    """Network and demand read from ``DATA_DIR``.
+
+    Raises ``FileNotFoundError`` when a file is absent and ``IoError`` when a
+    file differs from its pinned digest.
+    """
+    nodes, links, vehs = (_read_checked(n) for n in OUTPUT_SHA256)
+    return read_network_from(nodes, links), read_demand_from(vehs)
 
 
 class expected:

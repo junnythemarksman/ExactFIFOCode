@@ -6,11 +6,15 @@ touches the network.
 """
 from __future__ import annotations
 
+import http.client
 import importlib.util
+import pathlib
 import urllib.error
 from pathlib import Path
 
 import pytest
+
+from exactfifo.scenarios import sioux_falls
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "fetch_sioux_falls.py"
 
@@ -98,6 +102,9 @@ def test_derive_builds_nodes_links_and_demand():
         urllib.error.URLError("no route to host"),
         urllib.error.HTTPError("https://example.invalid", 404, "Not Found", {}, None),
         TimeoutError("timed out"),
+        ConnectionResetError(104, "Connection reset by peer"),
+        http.client.IncompleteRead(b"partial", 10),
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
     ],
 )
 def test_download_error_exits_1_with_one_line(monkeypatch, tmp_path, capsys, error):
@@ -109,3 +116,27 @@ def test_download_error_exits_1_with_one_line(monkeypatch, tmp_path, capsys, err
     err = capsys.readouterr().err
     assert err.startswith("download failed:") and err.count("\n") == 1
     assert not (tmp_path / "out").exists()
+
+
+def test_failed_write_exits_1_and_leaves_no_part_files(monkeypatch, tmp_path, capsys):
+    files = {"A.csv": b"a", "B.csv": b"b"}
+    monkeypatch.setattr(fetch, "download", lambda name: "")
+    monkeypatch.setattr(fetch, "derive", lambda *sources: files)
+    monkeypatch.setattr(fetch, "OUTPUT_SHA256", {n: fetch._sha256(d) for n, d in files.items()})
+    write_bytes = pathlib.Path.write_bytes
+
+    def fail_on_b(self, data):
+        if self.name == "B.csv.part":
+            raise OSError(28, "No space left on device")
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", fail_on_b)
+    out = tmp_path / "out"
+    assert fetch.main(["--out", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("writing the derived files failed:") and err.count("\n") == 1
+    assert sorted(p.name for p in out.iterdir()) == []
+
+
+def test_script_and_package_share_one_digest_table():
+    assert fetch.OUTPUT_SHA256 is sioux_falls.OUTPUT_SHA256

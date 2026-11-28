@@ -28,7 +28,8 @@ The derivation is as follows.
 The script finally checks that each output file has the expected SHA-256 digest,
 so the derived files are byte-identical to the reference inputs. It writes the
 three files to ``.part`` files and renames them only after all three are
-written. A failed download prints one line and exits with code 1.
+written, and it removes the ``.part`` files when a write fails. A failed
+download or a failed write prints one line and exits with code 1.
 
 Usage: ``python scripts/fetch_sioux_falls.py [--out DIR]``.
 """
@@ -36,10 +37,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import sys
-import urllib.error
 import urllib.request
 from pathlib import Path
+
+from exactfifo.scenarios.sioux_falls import OUTPUT_SHA256
 
 COMMIT = "d1639b4ef218c17928ba573e806ddf8ba5e7ae6d"
 BASE_URL = (
@@ -50,11 +53,6 @@ SOURCE_SHA256 = {
     "SiouxFalls_net.tntp": "ace99b24cec69c273ff0cf3d6d074110177f0cc0ae24b0c7a9f4f4cb5e27635c",
     "SiouxFalls_trips.tntp": "56f9566857f3f66730fd5c4232258d7ee3ac2931a476526331afd062f4958de7",
     "SiouxFalls_node.tntp": "91c0b954dcfc6f6f08f48de1ce9d245261f5188a33aef76acf3ce1fff0809969",
-}
-OUTPUT_SHA256 = {
-    "SiouxFallsNode.csv": "81d8995b843a85328679b073f9b737468a48dfa10dea0d882dcb00119911baf0",
-    "SiouxFallsLink.csv": "66bbd573af91ca624d1506975e5018676a4dfa1caeaf4ba9723cda7501c8a780",
-    "SiouxFallsVehs.csv": "8d58747885559703fb35a54c461eea195cf5dd7be8869590302f443b15d9287b",
 }
 
 FREE_SPEED_KMH = 60.0
@@ -177,8 +175,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         sources = [download(n) for n in ("SiouxFalls_net.tntp", "SiouxFalls_trips.tntp", "SiouxFalls_node.tntp")]
-    except (urllib.error.URLError, TimeoutError) as e:
-        # HTTPError is a subclass of URLError, so it is caught here too.
+    except (OSError, http.client.HTTPException) as e:
+        # URLError, HTTPError, TimeoutError and ConnectionResetError are subclasses
+        # of OSError. IncompleteRead and RemoteDisconnected are HTTPExceptions.
         print(f"download failed: {e}", file=sys.stderr)
         return 1
     files = derive(*sources)
@@ -186,14 +185,21 @@ def main(argv: list[str] | None = None) -> int:
     if bad:
         print(f"derived files differ from the reference inputs: {bad}", file=sys.stderr)
         return 1
-    args.out.mkdir(parents=True, exist_ok=True)
     # Write every file to a .part file first, and rename only once all three are
     # written, so a failed write never leaves a mix of old and new files.
     parts = {name: args.out / (name + ".part") for name in files}
-    for name, data in files.items():
-        parts[name].write_bytes(data)
-    for name, part in parts.items():
-        part.replace(args.out / name)
+    try:
+        args.out.mkdir(parents=True, exist_ok=True)
+        for name, data in files.items():
+            parts[name].write_bytes(data)
+        for name, part in parts.items():
+            part.replace(args.out / name)
+    except OSError as e:
+        print(f"writing the derived files failed: {e}", file=sys.stderr)
+        return 1
+    finally:
+        for part in parts.values():
+            part.unlink(missing_ok=True)
     print(f"wrote {len(files)} files to {args.out}; all digests match")
     return 0
 
