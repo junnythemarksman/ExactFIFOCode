@@ -10,6 +10,7 @@ from collections import deque
 
 from exactfifo._numerics import DUST, dust_level, left_fold_sum
 from exactfifo.exact.components import Cohort, IdMinter, TrafficComponent
+from exactfifo.exact.diverge import diverge_emit
 from exactfifo.exact.release import remove_for_cell
 
 
@@ -71,6 +72,17 @@ def test_dropped_component_records_its_mass():
     dropped = [m for c, m in rec.seen if c in (SplitCause.DROPPED, SplitCause.PRUNE)]
     assert dropped and all(m > 0.0 for m in dropped)
     assert all(m > 0.0 for c, m in rec.seen if c == SplitCause.DEPARTURE)
+
+
+# Finding 3. A diverge that releases a component whole counts all of it.
+
+
+def test_diverge_whole_release_counts_whole_component():
+    q = deque([grp(1, [(0, 1000.0)])])
+    d = diverge_emit(q, {0: 2}, 1000.0 * (1 - 5e-10), {2: 1e9}, 30.0, 0)
+    assert not q
+    assert d.y_total == 1000.0
+    assert left_fold_sum(g.size() for g in d.per_out[2]) == 1000.0
 
 
 def test_sink_terminal_mass_agrees_with_counted_outflow():

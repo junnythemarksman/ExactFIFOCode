@@ -112,7 +112,8 @@ def diverge_emit_lineage_rows(
     ``d_oc * send_frac``, and the factor ``f`` is the minimum over out-cells of
     ``min(remaining receiving / potential, 1)``. The component releases the
     fraction ``exit_frac = f * send_frac`` of every route. If ``exit_frac`` is
-    within 1e-9 of 1 the component leaves whole and the next one is served.
+    within 1e-9 of 1 it is set to 1 before any route is scaled, so the
+    component leaves whole, all of it is counted, and the next one is served.
     Otherwise the release stops after this component.
 
     Inputs. ``out_cell_of`` maps every route in the queue to its out-cell.
@@ -178,6 +179,11 @@ def diverge_emit_lineage_rows(
             )
         if exit_frac <= 1e-12:
             break
+        # A component within 1e-9 of leaving whole leaves whole. Snapping before
+        # the scaling releases and counts all of it, so none of it is lost.
+        whole = abs(exit_frac - 1.0) < 1e-9
+        if whole:
+            exit_frac = 1.0
         parent_id = front.id
         slice_out: dict[int, list[Cohort]] = {}
         # A cohort too small to release keeps its mass in the cell and is not
@@ -194,14 +200,14 @@ def diverge_emit_lineage_rows(
                 c.size *= 1.0 - exit_frac
             else:
                 skipped += amt
-        exited = f * x_g_star - skipped
+        exited = (x_g if whole else f * x_g_star) - skipped
         y_total += exited
         remaining_send -= exited
         for oc, sub_size in sub_sorted:
             if oc in remaining_recv:
                 remaining_recv[oc] -= sub_size * exit_frac
         slices.append((slice_out, exited, parent_id, exit_frac, x_g, rank_base[0] + 1))
-        if abs(exit_frac - 1.0) < 1e-9:
+        if whole:
             in_cell_groups.popleft()
             rank_base[0] += 1
         else:
