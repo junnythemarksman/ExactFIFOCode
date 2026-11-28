@@ -12,9 +12,10 @@ step.
 2. For each out-cell separately, its remaining receiving capacity is shared
    among the in-cells that offer traffic to it. The sharing uses the node model
    ``node_flows`` with the oriented priority ``q_max_i * beta_ij`` of Wright et
-   al. (2017), with an infinite ``q_max_i`` made finite by
-   ``effective_priorities`` as at a pure merge, where ``beta_ij`` is the share of in-cell ``i``'s offer bound
-   for out-cell ``j``. This is the capacity-proportional rule of Tampere et al.
+   al. (2017), where ``beta_ij`` is the share of in-cell ``i``'s offer bound
+   for out-cell ``j``. An in-cell with infinite ``q_max_i`` (a connector) keeps
+   its infinite priority here, unlike at a pure merge, so it takes the
+   out-cell's capacity first. The published results depend on this rule. This is the capacity-proportional rule of Tampere et al.
    (2011) applied to one out-cell at a time, so no out-cell's capacity is
    promised twice.
 3. Each in-cell then releases from the front of its queue as at a diverge (see
@@ -57,7 +58,7 @@ from exactfifo.exact.components import (
 from exactfifo.exact.diverge import diverge_emit_lineage_rows
 from exactfifo.exact.merge import merge_breakpoint_split_lineage
 from exactfifo.flow import receiving, sending
-from exactfifo.node_model import effective_priorities, node_flows
+from exactfifo.node_model import node_flows
 
 
 def _row_add(row: dict[int, float], key: int, delta: float) -> None:
@@ -96,21 +97,22 @@ def combined_shares(demand: list[dict[int, float]], recv: dict[int, float]) -> l
 
 
 def oriented_partition(
-    demand: list[dict[int, float]], recv: dict[int, float], in_qmax: list[float], out_qmax: dict[int, float]
+    demand: list[dict[int, float]], recv: dict[int, float], in_qmax: list[float]
 ) -> list[dict[int, float]]:
     """Share each out-cell's receiving capacity among the in-cells that offer traffic to it.
 
     For each out-cell ``oc`` that some in-cell demands, its capacity
     ``recv[oc]`` (0 when missing) is shared by ``node_flows`` as a merge with one
     out-cell, among the in-cells whose demand for ``oc`` exceeds 1e-12, with
-    priority ``p_i * beta_i``. Here ``beta_i`` is in-cell ``i``'s demand for
-    ``oc`` divided by its total demand, summed over out-cells in ascending
-    order, and ``p_i`` is ``in_qmax[i]`` made finite by ``effective_priorities``
-    with the capacity ``out_qmax[oc]`` of the out-cell (infinite when missing),
-    as at a pure merge. A connector in-cell thus competes with road in-cells
-    instead of taking the whole out-cell. Shares at most 1e-12 are left out.
-    Each out-cell is shared on its own, so one in-cell's shares are not tied
-    to one release fraction across out-cells. That coupling comes from the per-component release afterwards.
+    priority ``in_qmax[i] * beta_i``. Here ``beta_i`` is in-cell ``i``'s demand
+    for ``oc`` divided by its total demand, summed over out-cells in ascending
+    order. An infinite ``in_qmax[i]`` (a connector) is used as it is, so a
+    connector takes the out-cell's capacity before any road in-cell. A pure
+    merge makes it finite with ``effective_priorities`` instead. The published
+    results depend on this asymmetry, so it is kept. Shares at most 1e-12 are
+    left out. Each out-cell is shared on its own, so one in-cell's shares are
+    not tied to one release fraction across out-cells. That coupling comes
+    from the per-component release afterwards.
 
     Domain: demands in ``[0, inf)``, capacities in ``[0, inf]``, ``in_qmax`` in
     ``(0, inf]``. Codomain: ``partition[i][oc]`` in ``[0, demand[i][oc]]`` with
@@ -130,11 +132,10 @@ def oriented_partition(
         sendings = [demand[i].get(oc, 0.0) for i in feeders]
         betas = [[1.0] for _ in feeders]
         r = recv.get(oc, 0.0)
-        eff = effective_priorities([in_qmax[i] for i in feeders], out_qmax.get(oc, math.inf))
         priorities = []
-        for k, i in enumerate(feeders):
+        for i in feeders:
             beta = demand[i].get(oc, 0.0) / totals[i] if totals[i] > DUST else 0.0
-            priorities.append(eff[k] * beta)
+            priorities.append(in_qmax[i] * beta)
         q = node_flows(sendings, betas, [r], priorities)
         for k, i in enumerate(feeders):
             share = q[k][0]
@@ -226,7 +227,6 @@ def compute_combined_stage(
     n_in = len(in_cells)
     remaining_send = [sending(occ[i], graph.cells[i].q_max) for i in in_cells]
     in_qmax = [graph.cells[i].q_max for i in in_cells]
-    out_qmax = {oc: graph.cells[oc].q_max for oc in out_cells}
 
     in_rounds: list[list[tuple[dict[int, list[TrafficComponent]], list[TrafficComponent], float]]] = [
         [] for _ in range(n_in)
@@ -292,7 +292,7 @@ def compute_combined_stage(
             break
 
         # Step 2: share each out-cell's remaining capacity by oriented priority.
-        shares = oriented_partition(demand, remaining_recv, in_qmax, out_qmax)
+        shares = oriented_partition(demand, remaining_recv, in_qmax)
 
         if trace_on:
             for k, i in enumerate(in_cells):

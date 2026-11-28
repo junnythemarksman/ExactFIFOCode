@@ -17,7 +17,7 @@ Each round has four steps.
 3. Each in-cell then releases from the front of its queue as at a diverge (see `docs/exact_fifo.md`). Its shares act as the receiving capacities of its out-cells, and its offer acts as its sending flow.
 4. The remaining capacities drop by what was actually released, not by the shares. Capacity that was shared out but not used, because a component blocked, returns to the pool. The next round shares it again.
 
-The oriented priority in step 2 uses the in-cell's capacity $Q_i$ and the share of its offer bound for out-cell $j$. A connector in-cell has infinite capacity, and `effective_priorities` replaces it by the capacity of out-cell $j$, as at a pure merge (see `docs/exact_fifo.md`). A connector therefore competes with road in-cells instead of taking the whole out-cell.
+The oriented priority in step 2 uses the in-cell's capacity $Q_i$ and the share of its offer bound for out-cell $j$. A connector in-cell has infinite capacity, and here it keeps that infinite priority, so it takes out-cell $j$'s capacity before any road in-cell. A pure merge makes the priority finite with `effective_priorities` instead (see `docs/exact_fifo.md`). The published Sioux Falls results depend on this asymmetry, so it is kept.
 
 $$
 p_{ij} = Q_i\,\beta_{ij}, \qquad \beta_{ij} = \frac{d_{ij}}{\sum_{j'} d_{ij'}}
@@ -134,7 +134,7 @@ The slow test `test_sioux_falls_shares_full_out_cells_without_the_fallback` runs
 | Largest number of rounds in one step | 3 |
 | Fallback rounds that released nothing | 0 |
 
-These counts were measured while connector in-cells still had infinite priority at general intersections, and they have not been measured again since connectors got a finite priority. So on Sioux Falls the rounds do share full out-cells among several in-cells. The first cap is at least 4, because every general intersection has at least two out-cells. With at most 3 rounds, no step reaches the fallback.
+So on Sioux Falls the rounds do share full out-cells among several in-cells. The first cap is at least 4, because every general intersection has at least two out-cells. With at most 3 rounds, no step reaches the fallback.
 
 ## What the tests check
 

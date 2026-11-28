@@ -385,14 +385,14 @@ def test_shares_zero_demand_outcell_absent():
 
 
 def test_oriented_partition_uses_oriented_priority_not_bare():
-    part = oriented_partition([{0: 4.0, 1: 4.0}, {0: 4.0}], {0: 3.0, 1: 100.0}, [10.0, 10.0], {0: 10.0, 1: 10.0})
+    part = oriented_partition([{0: 4.0, 1: 4.0}, {0: 4.0}], {0: 3.0, 1: 100.0}, [10.0, 10.0])
     assert abs(part[0][0] - 1.0) < 1e-9
     assert abs(part[1][0] - 2.0) < 1e-9
     assert part[0][0] + part[1][0] <= 3.0 + 1e-9
 
 
 def test_oriented_partition_matches_bare_when_split_equal():
-    part = oriented_partition([{0: 10.0}, {0: 30.0}], {0: 20.0}, [10.0, 30.0], {0: 30.0})
+    part = oriented_partition([{0: 10.0}, {0: 30.0}], {0: 20.0}, [10.0, 30.0])
     assert abs(part[0][0] - 5.0) < 1e-9 and abs(part[1][0] - 15.0) < 1e-9
 
 

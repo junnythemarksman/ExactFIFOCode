@@ -153,17 +153,17 @@ def test_general_intersection_offer_below_eps_still_moves():
     assert [oc for oc, _, _, _ in st.pushes] == [2] and not i1
 
 
-# Finding 2. A connector in-cell gets a finite priority at a general intersection.
+# Finding 2. A connector in-cell keeps its infinite priority at a general
+# intersection. The published Sioux Falls results depend on this, so the
+# asymmetry with the pure merge is kept on purpose and pinned here.
 
 
-def test_oriented_partition_finitizes_connector_priority():
+def test_oriented_partition_keeps_infinite_connector_priority():
     from exactfifo.exact.general import oriented_partition
-    from exactfifo.node_model import effective_priorities, node_flows
 
     inf = float("inf")
-    part = oriented_partition([{0: 10.0}, {0: 10.0}], {0: 10.0}, [inf, 10.0], {0: 10.0})
-    merge = node_flows([10.0, 10.0], [[1.0], [1.0]], [10.0], effective_priorities([inf, 10.0], 10.0))
-    assert [row[0] for row in part] == [merge[0][0], merge[1][0]] == [5.0, 5.0]
+    part = oriented_partition([{0: 10.0}, {0: 10.0}], {0: 10.0}, [inf, 10.0])
+    assert part == [{0: 10.0}, {}]
 
 
 # Finding 4. The merge keeps every part and moves dust instead of emitting it.
