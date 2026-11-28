@@ -118,6 +118,22 @@ class DanglingLink(NetworkError):
         return f"link {self.link} references unknown node {self.node}"
 
 
+class SelfLoopLink(NetworkError):
+    """A link whose start and end are the same node.
+
+    The cell graph would join the link's last cell to its own first cell, so
+    the node models would process it twice per step and exceed its capacity.
+    """
+
+    def __init__(self, link: int, node: int) -> None:
+        super().__init__(link, node)
+        self.link = link
+        self.node = node
+
+    def __str__(self) -> str:
+        return f"link {self.link} starts and ends at node {self.node}"
+
+
 class InvalidLinkAttribute(NetworkError):
     def __init__(self, link: int, field: str, value: float) -> None:
         super().__init__(link, field, value)
@@ -131,6 +147,9 @@ class InvalidLinkAttribute(NetworkError):
 
 class Network:
     """A validated network.
+
+    The constructor rejects duplicate ids, links that name an unknown node,
+    self-loop links and real links with invalid attributes.
 
     Nodes are kept in ascending id order, which fixes the order in which the
     discretization visits them. Links keep their input order.
@@ -150,6 +169,8 @@ class Network:
             for endpoint in (link.start, link.end):
                 if endpoint not in node_map:
                     raise DanglingLink(link.id, endpoint)
+            if link.start == link.end:
+                raise SelfLoopLink(link.id, link.start)
         # Real links carry the bottleneck attributes, so they must be positive and
         # finite. Dummy connectors are pure conduits and are not checked.
         for link in links:

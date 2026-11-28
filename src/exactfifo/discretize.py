@@ -18,9 +18,17 @@ from exactfifo.network import Link, Network, NodeKind
 
 @dataclass(frozen=True)
 class DiscretizeParams:
-    """``clock_tick_s`` is the clock tick length in seconds (default 30 s)."""
+    """``clock_tick_s`` is the clock tick length in seconds (default 30 s).
+
+    It must be finite and above 0, since the cell length, ``n_max`` and
+    ``q_max`` are all proportional to it. Any other value raises ``ValueError``.
+    """
 
     clock_tick_s: float = 30.0
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.clock_tick_s) and self.clock_tick_s > 0.0):
+            raise ValueError(f"clock_tick_s must be finite and above 0, got {self.clock_tick_s!r}")
 
 
 class CellKind(Enum):

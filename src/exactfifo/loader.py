@@ -54,4 +54,11 @@ class CollectingSink:
 
 @dataclass(frozen=True)
 class LoadParams:
+    """``num_steps`` must be an ``int`` of at least 0. A ``bool`` is rejected."""
+
     num_steps: int
+
+    def __post_init__(self) -> None:
+        ok = isinstance(self.num_steps, int) and not isinstance(self.num_steps, bool)
+        if not ok or self.num_steps < 0:
+            raise ValueError(f"num_steps must be an int of at least 0, got {self.num_steps!r}")
